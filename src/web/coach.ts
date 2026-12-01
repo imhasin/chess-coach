@@ -2,7 +2,7 @@ import { factPacket, templateComment, validateComment, deservesComment, type Fac
 import type { MoveAssessment } from '../core/types';
 import { SYSTEM, REVIEW } from '../core/prompts';
 
-export interface Comment { text: string; source: 'claude' | 'built-in'; packet: FactPacket; note?: string }
+export interface Comment { text: string; source: 'claude' | 'device' | 'built-in'; packet: FactPacket; note?: string }
 
 /** True when the page is running as a Claude artifact. */
 export const hosted = typeof window !== 'undefined' && !!(window as any).claude?.use;
@@ -44,17 +44,60 @@ export async function askClaude(kind: 'move' | 'review', packet: unknown): Promi
   return body.text;
 }
 
-/** Claude's wording if it passes the checks, otherwise the built-in comment. */
+// ---- Free on-device AI (the browser's built-in model, e.g. Gemini Nano in desktop Chrome) ----
+const LANG = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
+const lm = () => (globalThis as any).LanguageModel as undefined | { availability(o?: unknown): Promise<string>; create(o?: unknown): Promise<any> };
+export type DeviceState = 'unsupported' | 'unavailable' | 'downloadable' | 'downloading' | 'available';
+let base: Promise<any> | undefined;
+
+export async function deviceStatus(): Promise<DeviceState> {
+  const api = lm();
+  if (!api) return 'unsupported';
+  try { return (await api.availability(LANG)) as DeviceState; } catch { return 'unavailable'; }
+}
+
+/** Creates the shared session. If the model still has to download, call this from a click. */
+export function startDevice(onProgress?: (fraction: number) => void): Promise<any> {
+  const api = lm();
+  if (!api) return Promise.reject(new Error('This browser has no built-in AI.'));
+  return (base ??= api.create({
+    ...LANG, initialPrompts: [{ role: 'system', content: SYSTEM }],
+    monitor(m: EventTarget) { m.addEventListener('downloadprogress', (e: any) => onProgress?.(e.loaded)); },
+  }).catch((e: unknown) => { base = undefined; throw e; }));
+}
+
+async function askDevice(kind: 'move' | 'review', packet: unknown): Promise<string> {
+  const session = await (await startDevice()).clone();
+  try {
+    const extra = kind === 'review' ? `${REVIEW.slice(SYSTEM.length).trim()}\n\n` : '';
+    return String(await session.prompt(`${extra}Reply with the coach's words only.\n\nJSON:\n${JSON.stringify(packet)}`)).trim();
+  } finally { session.destroy?.(); }
+}
+
+/** Which wording source is usable right now, best first. */
+export async function aiSource(): Promise<'claude' | 'device' | null> {
+  if ((await claudeStatus()).claude) return 'claude';
+  if ((await deviceStatus()) === 'available') return 'device';
+  return null;
+}
+
+export async function askAI(kind: 'move' | 'review', packet: unknown): Promise<{ text: string; source: 'claude' | 'device' }> {
+  const source = await aiSource();
+  if (!source) throw new Error('No AI is available here.');
+  return { text: source === 'claude' ? await askClaude(kind, packet) : await askDevice(kind, packet), source };
+}
+
+/** AI wording if it passes the fact check, otherwise the built-in comment. */
 export async function comment(a: MoveAssessment, useClaude: boolean, history?: string, idea?: string): Promise<Comment> {
   const packet = factPacket(a, history);
   const fallback = (note?: string): Comment => ({ text: templateComment(a, history), source: 'built-in', packet, note });
   if (!useClaude || (!deservesComment(a) && !idea)) return fallback();
   try {
-    if (!(await claudeStatus()).claude) return fallback();
-    const text = await askClaude('move', idea ? { ...packet, player_idea: idea.slice(0, 300) } : packet);
+    if (!(await aiSource())) return fallback();
+    const { text, source } = await askAI('move', idea ? { ...packet, player_idea: idea.slice(0, 300) } : packet);
     const check = validateComment(text, packet, a.fenBefore);
-    return text && check.ok ? { text, source: 'claude', packet } : fallback(`Claude's reply failed the fact check (${check.problems[0] ?? 'empty reply'}).`);
+    return text && check.ok ? { text, source, packet } : fallback(`The AI's reply failed the fact check (${check.problems[0] ?? 'empty reply'}).`);
   } catch (e) {
-    return fallback(`Claude unavailable: ${(e as Error).message}`);
+    return fallback(`AI unavailable: ${(e as Error).message}`);
   }
 }

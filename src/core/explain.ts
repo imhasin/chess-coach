@@ -79,7 +79,10 @@ export interface Validation { ok: boolean; problems: string[] }
  * Rejects replies that mention a move, square or tactic that is not in the
  * packet. It cannot catch every wrong sentence, only invented specifics.
  */
-export function validateComment(text: string, packet: FactPacket, fenBefore: string): Validation {
+type Checkable = Pick<FactPacket, 'your_move' | 'reply_line' | 'better' | 'facts' | 'your_history'>;
+
+/** Everything a comment may mention, gathered from one or more checked positions. */
+function allowed(items: { packet: Checkable; fenBefore: string }[]) {
   const allowedMoves = new Set<string>();
   const allowedSquares = new Set<string>();
   const addLine = (fen: string, sans: string[]) => {
@@ -90,12 +93,19 @@ export function validateComment(text: string, packet: FactPacket, fenBefore: str
       allowedMoves.add(strip(m.san)); allowedSquares.add(m.from); allowedSquares.add(m.to);
     }
   };
-  addLine(fenBefore, [packet.your_move, ...packet.reply_line]);
-  for (const b of packet.better) addLine(fenBefore, [b]);
-  const factText = [...packet.facts, packet.your_history ?? ''].join(' ');
+  let factText = '';
+  for (const { packet, fenBefore } of items) {
+    addLine(fenBefore, [packet.your_move, ...packet.reply_line]);
+    for (const b of packet.better) addLine(fenBefore, [b]);
+    factText += ` ${[...packet.facts, packet.your_history ?? ''].join(' ')}`;
+  }
   for (const tok of factText.match(SAN) ?? []) allowedMoves.add(strip(tok));
   for (const sq of factText.match(/[a-h][1-8]/g) ?? []) allowedSquares.add(sq);
+  return { allowedMoves, allowedSquares, factText };
+}
 
+function check(text: string, items: { packet: Checkable; fenBefore: string }[], maxWords: number): Validation {
+  const { allowedMoves, allowedSquares, factText } = allowed(items);
   const problems: string[] = [];
   for (const raw of text.match(SAN) ?? []) {
     const tok = strip(raw);
@@ -105,9 +115,16 @@ export function validateComment(text: string, packet: FactPacket, fenBefore: str
     }
   }
   for (const [name, re] of CLAIMS) if (re.test(text) && !re.test(factText)) problems.push(`unverified tactical claim: ${name}`);
-  if (text.split(/\s+/).length > packet.max_words * 1.6) problems.push('too long');
+  if (text.split(/\s+/).length > maxWords * 1.6) problems.push('too long');
   return { ok: !problems.length, problems };
 }
+
+export const validateComment = (text: string, packet: FactPacket, fenBefore: string): Validation =>
+  check(text, [{ packet, fenBefore }], packet.max_words);
+
+/** A game summary may only mention what the checked key moments contain. */
+export const validateReview = (text: string, moments: { fenBefore: string; your_move: string; better: string[]; facts: string[] }[], maxWords: number): Validation =>
+  check(text, moments.map((m) => ({ fenBefore: m.fenBefore, packet: { ...m, reply_line: [] } })), maxWords);
 
 export const lastMoveSquares = (fen: string, uci: string) => {
   const m = applyUci(new Chess(fen), uci);

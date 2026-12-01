@@ -3,7 +3,7 @@ import { weaknesses, focusTheme, fitLevel, allMistakes, MIN_GAMES_FOR_WEAKNESS }
 import { dueDrills } from '../../core/drills';
 import { human, playEngine } from '../engines';
 import { START_FEN } from '../../core/chess';
-import { claudeStatus, askClaude, hosted } from '../coach';
+import { claudeStatus, askAI, aiSource, deviceStatus, startDevice, hosted, type DeviceState } from '../coach';
 import { useStore } from '../store';
 import { allDrills } from './Drills';
 
@@ -56,7 +56,14 @@ export function Settings() {
   const [status, setStatus] = useState<Awaited<ReturnType<typeof claudeStatus>>>();
   const [message, setMessage] = useState('');
   const [confirming, setConfirming] = useState(false);
-  useEffect(() => { claudeStatus().then(setStatus); }, []);
+  const [device, setDevice] = useState<DeviceState>();
+  const [downloaded, setDownloaded] = useState<number>();
+  useEffect(() => { claudeStatus().then(setStatus); deviceStatus().then(setDevice); }, []);
+  async function turnOnDevice() {
+    setDevice('downloading');
+    try { await startDevice((f) => setDownloaded(f)); setDevice('available'); }
+    catch (e) { setDevice(await deviceStatus()); setMessage(`Could not start on-device AI: ${(e as Error).message}`); }
+  }
   const setLevel = (level: number, autoLevel = false) => update((d) => ({ settings: { ...d.settings, level, autoLevel } }));
 
   async function fit() {
@@ -82,8 +89,10 @@ export function Settings() {
     };
     await run('Stockfish', async () => `best first move ${(await playEngine().analyse(START_FEN, { depth: 8 }))[0].move}`);
     await run('Maia-3', async () => `${(await (await human()).predict(START_FEN, 1200)).size} moves scored`);
-    if ((await claudeStatus()).claude) await run('Claude', async () => (await askClaude('move', { your_move: 'e4', verdict: 'Fine', facts: [], reply_line: [], better: [], max_words: 20 })).slice(0, 80));
-    else setChecks([...out, 'Claude: not available here, so built-in comments are used.']);
+    const source = await aiSource();
+    const label = source === 'claude' ? 'Claude' : 'On-device AI';
+    if (source) await run(label, async () => (await askAI('move', { your_move: 'e4', verdict: 'Fine', facts: [], reply_line: [], better: [], max_words: 20 })).text.slice(0, 80));
+    else setChecks([...out, 'AI wording: not available here, so built-in comments are used.']);
   }
   const download = async () => {
     if (hosted) {
@@ -106,11 +115,19 @@ export function Settings() {
       <label><input type="checkbox" checked={data.settings.autoLevel !== false} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, autoLevel: v } })); }} /> Set my level automatically when I import games</label>
       <button onClick={fit}>Estimate from my games</button>
       <p role="status">{message}</p>
-      <h3>Claude</h3>
+      <h3>Comment wording</h3>
+      <p>The moves, threats and better moves always come from the engines. AI only rewords them, and a reply that mentions anything not in the analysis is thrown away.</p>
+      {!status?.claude && <div data-testid="device">
+        {device === 'available' && <p><strong>Free on-device AI is on.</strong> Comments are worded by your browser's built-in model. It runs on your computer, so nothing is sent anywhere and there is no cost.</p>}
+        {device === 'downloadable' && <><p>Your browser can word comments for free with its built-in AI. It downloads the model once (a few GB) and then runs it on your computer.</p><button onClick={turnOnDevice}>Turn on free on-device AI</button></>}
+        {device === 'downloading' && <p>Downloading the on-device model{downloaded !== undefined ? `: ${Math.round(downloaded * 100)}%` : '…'} You can keep using the app.</p>}
+        {device === 'unavailable' && <p className="muted">Your browser has built-in AI, but not on this device. It needs a computer with enough memory and free disk space. Built-in comments are used.</p>}
+        {device === 'unsupported' && <p className="muted">For free AI wording, open this site in Chrome 148 or newer on a Windows, Mac, Linux or Chromebook Plus computer. Here, built-in comments are used.</p>}
+      </div>}
       <p>{hosted
         ? status?.claude ? 'Comments use your Claude account and count toward your usage. Claude asks for permission the first time.' : 'Claude is not available in this view, so the coach uses built-in comments.'
-        : status?.claude ? `Connected. Moves: ${status.moveModel}. Reviews: ${status.reviewModel}.` : status?.server ? 'No API key set, so the coach uses built-in comments. Add ANTHROPIC_API_KEY to a .env file and restart.' : 'This web version has no Claude connection, so the coach uses built-in comments.'}</p>
-      <label><input type="checkbox" checked={data.settings.useClaude} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, useClaude: v } })); }} /> Use Claude for comments</label>
+        : status?.claude ? `Connected to Claude. Moves: ${status.moveModel}. Reviews: ${status.reviewModel}.` : status?.server ? 'No Claude API key set on this server.' : ''}</p>
+      <label><input type="checkbox" checked={data.settings.useClaude} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, useClaude: v } })); }} /> Use AI wording when available</label>
       <h3>System check</h3>
       <button onClick={systemCheck}>Run system check</button>
       <ul data-testid="checks">{checks.map((c) => <li key={c}>{c}</li>)}</ul>
@@ -121,7 +138,7 @@ export function Settings() {
           const f = e.target.files?.[0]; if (!f) return;
           try { const d = JSON.parse(await f.text()); if (!d.settings || !Array.isArray(d.games)) throw new Error(); replace(d); setMessage('Backup restored.'); } catch { setMessage('That is not a backup from this app.'); }
         }} /></label></div>
-      <p className="muted">Uses Stockfish.js and chessground (GPL-3.0), Maia-3 (CSSLab, listed as AGPL-3.0) through maia3-js, and chess.js (BSD).{!hosted && status?.server === false && <> <a href={(import.meta as any).env?.VITE_SOURCE_URL ?? 'source.zip'}>Source code of this app (AGPL-3.0)</a>.</>}</p>
+      <p className="muted">Uses Stockfish.js and chessground (GPL-3.0), Maia-3 by the University of Toronto CSSLab (AGPL-3.0) through maia3-js (MIT), and chess.js (BSD). This app is free software under AGPL-3.0.{!hosted && status?.server === false && <> <a href={(import.meta as any).env?.VITE_SOURCE_URL ?? 'source.zip'}>Source code of this app (AGPL-3.0)</a>.</>}</p>
       {confirming ? <div className="row"><span>Delete all games and progress? This cannot be undone.</span><button onClick={() => { wipe(); setConfirming(false); }}>Yes, delete</button><button onClick={() => setConfirming(false)}>Cancel</button></div> : <button onClick={() => setConfirming(true)}>Delete all data</button>}
     </div>
   );

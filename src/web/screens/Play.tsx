@@ -3,14 +3,14 @@ import { Chess } from 'chess.js';
 import { applyUci, toUci } from '../../core/chess';
 import { assessMove } from '../../core/verdict';
 import { chooseBotMove } from '../../core/bot';
-import { VERDICT_TITLE, templateComment } from '../../core/explain';
+import { VERDICT_TITLE, templateComment, validateReview } from '../../core/explain';
 import { buildTree, botOpeningWeights } from '../../core/openings';
 import { weaknesses, historyNote, focusTheme } from '../../core/playerModel';
 import { CONCEPT_LABELS, type Color, type MoveAssessment } from '../../core/types';
 import type { Mistake } from '../../core/analysis';
 import { Board } from '../Board';
 import { playEngine, human } from '../engines';
-import { comment, askClaude, claudeStatus, type Comment } from '../coach';
+import { comment, askAI, aiSource, startDevice, type Comment } from '../coach';
 import { useStore } from '../store';
 import { cardAt, openingSummary } from '../../core/pipeline';
 
@@ -50,6 +50,7 @@ export function Play() {
   const openingWeights = useMemo(() => botOpeningWeights([buildTree(data.games.filter((g) => g.source !== 'coach'), side)]), [data.games, side]);
 
   function start() {
+    if (data.settings.useClaude) startDevice().catch(() => {});
     generation.current++;
     gameId.current = `coach-${Date.now()}`;
     setMoves([]); setLog([]); setHeld(null); setResigned(false); setSummary(''); setError(''); setBusy(''); setStarted(true);
@@ -150,10 +151,13 @@ export function Play() {
       }));
       firstTries.current = [];
       setBusy('');
-      if (data.settings.useClaude && mistakes.length && (await claudeStatus()).claude) {
+      if (data.settings.useClaude && mistakes.length && (await aiSource())) {
         try {
-          const text = await askClaude('review', { level, max_words: 100, moments: [...mistakes].sort((a, b) => b.loss - a.loss).slice(0, 3).map((m) => ({ your_move: m.moveSan, better: m.betterSan, facts: m.findings.map((f) => f.text) })) });
-          if (gen === generation.current) setSummary(text);
+          const moments = [...mistakes].sort((a, b) => b.loss - a.loss).slice(0, 3).map((m) => ({ your_move: m.moveSan, better: m.betterSan, facts: m.findings.map((f) => f.text) }));
+          const { text } = await askAI('review', { level, max_words: 100, moments });
+          // Same fact check as move comments; a failed summary is simply not shown.
+          const ok = validateReview(text, moments.map((m, i) => ({ ...m, fenBefore: [...mistakes].sort((a, b) => b.loss - a.loss)[i].fenBefore })), 100).ok;
+          if (ok && gen === generation.current) setSummary(text);
         } catch { /* the key moments below still show */ }
       }
     })();
@@ -195,7 +199,7 @@ export function Play() {
         {e.a.refutationSan.length > 0 && <p>Engine reply line: {e.a.refutationSan.join(' ')}</p>}
         <p className="muted">Winning chances lost: {e.a.loss.toFixed(0)} points. Chance a {Math.round(e.a.level)} player picks a sound move: {Math.round(e.a.pLevel * 100)}%.</p>
       </details>
-      <div className="meta">{e.c.source === 'claude' ? 'Worded by Claude' : 'Built-in comment'}{e.c.note ? ` · ${e.c.note}` : ''}
+      <div className="meta">{e.c.source === 'claude' ? 'Worded by Claude' : e.c.source === 'device' ? 'Worded by on-device AI' : 'Built-in comment'}{e.c.note ? ` · ${e.c.note}` : ''}
         <button className="link" disabled={e.disagreed} onClick={() => disagree(e)}>{e.disagreed ? 'Saved' : 'I disagree'}</button></div>
     </div>
   );

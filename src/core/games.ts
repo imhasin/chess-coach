@@ -174,7 +174,7 @@ export function fromLichess(raw: any, username: string): Game | null {
 }
 
 export async function fetchLichess(username: string, max: number, fetcher: Fetcher): Promise<Game[]> {
-  const url = `https://lichess.org/api/games/user/${encodeURIComponent(username)}?max=${max}&pgnInJson=true&ongoing=false&finished=true`;
+  const url = `https://lichess.org/api/games/user/${encodeURIComponent(username)}?max=${max}&pgnInJson=true&opening=true&ongoing=false&finished=true`;
   const text = await (await get(fetcher, url, 'application/x-ndjson')).text();
   return text.split('\n').filter(Boolean).map((l) => fromLichess(JSON.parse(l), username)).filter((g): g is Game => !!g);
 }
@@ -182,7 +182,7 @@ export async function fetchLichess(username: string, max: number, fetcher: Fetch
 /** Plain links that export your games, for places where the app cannot fetch them itself. */
 export function exportLinks(site: 'chesscom' | 'lichess', username: string, max: number, now: Date, months = 3): { label: string; url: string }[] {
   const user = encodeURIComponent(site === 'chesscom' ? username.toLowerCase() : username);
-  if (site === 'lichess') return [{ label: `Download last ${max} games`, url: `https://lichess.org/api/games/user/${user}?max=${max}&finished=true&ongoing=false` }];
+  if (site === 'lichess') return [{ label: `Download last ${max} games`, url: `https://lichess.org/api/games/user/${user}?max=${max}&opening=true&finished=true&ongoing=false` }];
   return Array.from({ length: months }, (_, back) => {
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
     const y = d.getUTCFullYear(), m = String(d.getUTCMonth() + 1).padStart(2, '0');

@@ -14,8 +14,14 @@ Open http://localhost:4173. For development, use `npm run dev`.
 ## Add Claude (optional)
 Copy `.env.example` to `.env`, add your Anthropic API key, and restart. API calls are billed to that key. Without a key, comments come from built-in templates.
 
-## Share it with friends (GitHub Pages)
-Pushing to `main` builds and publishes the site through `.github/workflows/pages.yml`. In the repository, open Settings, then Pages, and set Source to GitHub Actions. Friends open the site address and use it with their own Chess.com username. Each person's games and progress stay in their own browser. This version uses built-in comments, because Claude comments need the local server or the Claude-hosted page.
+## Free for everyone (GitHub Pages)
+Pushing to `main` builds and publishes the site through `.github/workflows/pages.yml`. In the repository, open Settings, then Pages, and set Source to GitHub Actions.
+
+Visitors need no account, key or install, and nobody pays per use:
+- Games come straight from Chess.com or Lichess to the visitor's browser.
+- Stockfish and Maia-3 run in the visitor's browser.
+- Comments use built-in wording everywhere. In desktop Chrome 148 or newer, visitors can turn on free on-device AI wording in Settings (Chrome's built-in model; one-time download of a few GB; needs a capable computer). Claude wording is available only on the Claude-hosted page or with your own server and API key.
+- Each person's games and progress stay in their own browser.
 
 ## Put it on a web host (nothing to install for users)
 `npm run build` writes a static site to `dist/`. On an ordinary static host, one button imports from Chess.com or Lichess. Claude comments need either the Claude-hosted page or the local server, so a plain static host uses built-in comments.
@@ -53,4 +59,4 @@ Verdict cut-offs are in `src/core/verdict.ts` (`POLICY`). They are starting gues
 The fact check rejects replies with unlisted moves, squares or tactic words. It cannot catch every wrong sentence.
 
 ## Licences
-This project: AGPL-3.0-or-later (see LICENSE). Stockfish.js and chessground are GPL-3.0. The maia3-js package says MIT, while the Maia-3 repository it comes from says AGPL-3.0. Check both before you share or host the app. If you host it, offer users your source code.
+This project: AGPL-3.0-or-later (see LICENSE). Third-party components and their licences are listed in NOTICES.md. Maia-3 is AGPL-3.0 and Stockfish.js and chessground are GPL-3.0; both are compatible with this project's AGPL-3.0 licence as long as the full source stays public, which this repository provides. This is not legal advice.

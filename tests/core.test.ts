@@ -225,3 +225,20 @@ describe('bulk import and coach setup', () => {
     expect(r).toMatchObject({ failed: MAX_FAILURES_IN_A_ROW, done: 0, gaveUp: true, lastError: 'boom' });
   });
 });
+
+describe('lichess opening names', () => {
+  it('asks Lichess for opening headers', async () => {
+    let url = '';
+    await fetchLichess('me', 5, async (u) => { url = u; return { ok: true, status: 200, json: async () => ({}), text: async () => '' }; });
+    expect(url).toContain('opening=true');
+    expect(exportLinks('lichess', 'me', 5, new Date())[0].url).toContain('opening=true');
+  });
+});
+
+import { validateReview } from '../src/core/explain';
+describe('game summary fact check', () => {
+  const fen = pos('e4 e5 Nf3 Nc6');
+  const moments = [{ fenBefore: fen, your_move: 'Bc4', better: ['Bb5'], facts: ['the bishop on c4 can be hit by d5'] }];
+  it('accepts moves and squares from the key moments', () => expect(validateReview('Bb5 was better than Bc4; watch c4.', moments, 100).ok).toBe(true));
+  it('rejects a move that is not in the analysis', () => expect(validateReview('Play Qh5 and win the knight on c6.', moments, 100).ok).toBe(false));
+});
