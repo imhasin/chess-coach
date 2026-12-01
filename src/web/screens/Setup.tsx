@@ -11,7 +11,8 @@ import { useNav } from '../main';
 
 const SPEEDS = ['bullet', 'blitz', 'rapid', 'classical', 'daily'] as const;
 const SITE_NAME: Record<Site, string> = { chesscom: 'Chess.com', lichess: 'Lichess' };
-const pause = () => new Promise((r) => setTimeout(r, 0));
+// Yields without a timer, which background tabs would slow down.
+const pause = () => new Promise<void>((r) => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
 const duration = (s: number) => (s < 90 ? `${Math.ceil(s)} seconds` : s < 5400 ? `${Math.ceil(s / 60)} minutes` : `${(s / 3600).toFixed(1)} hours`);
 const num = (v: string) => (v.trim() === '' ? undefined : Number(v));
 

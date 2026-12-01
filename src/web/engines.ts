@@ -120,19 +120,36 @@ async function bundledModelBytes(): Promise<Uint8Array> {
   return bytes;
 }
 
+/**
+ * Batches calls made in the same tick into one model run, using microtasks
+ * rather than timers: browsers slow timers to a crawl in background tabs,
+ * which would stall a long import the moment you switch tabs.
+ */
 function wrap(maia: Maia3): HumanModel {
   const cache = new Map<string, Map<string, number>>();
+  let pending: { fen: string; elo: number; resolve: (m: Map<string, number>) => void; reject: (e: unknown) => void }[] = [];
+  let scheduled = false;
+  let running: Promise<void> = Promise.resolve();
+  const flush = () => {
+    scheduled = false;
+    const batch = pending; pending = [];
+    // One run at a time: the runtime does not allow overlapping runs on a session.
+    running = running.then(async () => {
+      try {
+        const results = await maia.predictBatch(batch.map((b) => ({ fen: b.fen, selfElo: b.elo })), { topK: 0, maxBatchSize: 64 });
+        results.forEach((r, i) => batch[i].resolve(r.moves));
+      } catch (e) { batch.forEach((b) => b.reject(e)); }
+    });
+  };
   return {
-    async predict(fen: string, elo: number) {
+    predict(fen: string, elo: number) {
       const key = `${fen}|${elo}`;
-      let hit = cache.get(key);
-      if (!hit) {
-        // autoBatch merges concurrent calls into one run of the model.
-        hit = (await maia.predict({ fen, selfElo: elo, topK: 0 })).moves;
-        cache.set(key, hit);
-        if (cache.size > 5000) cache.delete(cache.keys().next().value!);
-      }
-      return hit;
+      const hit = cache.get(key);
+      if (hit) return Promise.resolve(hit);
+      return new Promise<Map<string, number>>((resolve, reject) => {
+        pending.push({ fen, elo, resolve: (m) => { cache.set(key, m); if (cache.size > 5000) cache.delete(cache.keys().next().value!); resolve(m); }, reject });
+        if (!scheduled) { scheduled = true; queueMicrotask(flush); }
+      });
     },
   };
 }
@@ -141,7 +158,7 @@ let fast: Promise<HumanModel> | undefined;
 /** Maia-3 5M, bundled with the site. Fast enough for bulk work. */
 export function human(): Promise<HumanModel> {
   return (fast ??= (async () => {
-    const maia = new Maia3({ variant: '5m', modelBytes: await bundledModelBytes(), executionProviders: ['wasm'], autoBatch: { maxBatchSize: 64, maxWaitMs: 4 } });
+    const maia = new Maia3({ variant: '5m', modelBytes: await bundledModelBytes(), executionProviders: ['wasm'] });
     await maia.load();
     return wrap(maia);
   })().catch((e) => { fast = undefined; throw e; }));
@@ -166,7 +183,7 @@ export function bestHuman(): Promise<HumanModel> {
       const gpu = await hasGpu();
       strongInfo.progress = `Downloading Maia-3 ${variant.toUpperCase()} (once)…`; notify();
       const maia = new Maia3({
-        variant, executionProviders: gpu ? ['webgpu', 'wasm'] : ['wasm'], autoBatch: { maxBatchSize: 32, maxWaitMs: 4 },
+        variant, executionProviders: gpu ? ['webgpu', 'wasm'] : ['wasm'],
         onProgress: (loaded: number, total: number) => { strongInfo.progress = `Downloading Maia-3 ${variant.toUpperCase()}: ${total ? Math.round((100 * loaded) / total) : '…'}%`; notify(); },
       });
       await maia.load();

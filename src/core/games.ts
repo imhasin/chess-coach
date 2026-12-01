@@ -183,6 +183,11 @@ export function fromChessCom(raw: any, username: string): Game | null {
 
 export const RETRY_WAIT_MS = 60000;
 
+/** Lets the page repaint without a timer (timers crawl in background tabs). */
+const yieldToPage = () => (typeof MessageChannel !== 'undefined'
+  ? new Promise<void>((r) => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); })
+  : Promise.resolve());
+
 /** Monthly archives, newest first, strictly one request at a time (the site asks for this). */
 export async function fetchChessCom(username: string, max: number, fetcher: Fetcher, o: ImportOptions = {}): Promise<Game[]> {
   const base = `https://api.chess.com/pub/player/${encodeURIComponent(username.toLowerCase())}`;
@@ -218,7 +223,7 @@ export async function fetchChessCom(username: string, max: number, fetcher: Fetc
       if (g) out.push(g);
       if (out.length >= max) return out;
       // Let the page repaint during large months.
-      if (scanned % 25 === 0) { o.onProgress?.(out.length, scanned, month); await sleep(0); }
+      if (scanned % 25 === 0) { o.onProgress?.(out.length, scanned, month); await (o.sleep ? o.sleep(0) : yieldToPage()); }
     }
     o.onProgress?.(out.length, scanned, month);
   }
