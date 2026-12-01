@@ -12,9 +12,16 @@ const post = (m: unknown) => (self as unknown as DedicatedWorkerGlobalScope).pos
 let model: Promise<Maia3> | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 
+/** The bundled model is only ever fetched from this site's own origin. */
+function ownUrl(base: string, path: string): URL {
+  const url = new URL(path, base);
+  if (url.origin !== self.location.origin || !url.pathname.endsWith(path)) throw new Error('refusing to load the model from another site');
+  return url;
+}
+
 async function bundledBytes(base: string): Promise<Uint8Array> {
   const parts = await Promise.all([1, 2].map(async (n) => {
-    const r = await fetch(new URL(`models/maia3_5m.part${n}.b64.txt`, base));
+    const r = await fetch(ownUrl(base, `models/maia3_5m.part${n}.b64.txt`));
     if (!r.ok) throw new Error(`Could not download the human model (HTTP ${r.status})`);
     const text = atob((await r.text()).trim());
     const out = new Uint8Array(text.length);
@@ -83,7 +90,24 @@ async function load(m: Load): Promise<Maia3> {
   return maia;
 }
 
-self.onmessage = (e: MessageEvent<Load | Predict>) => {
+const VARIANTS = new Set(['5m', '23m', '79m']);
+const FEN = /^[pnbrqkPNBRQK1-8/]{15,90} [wb] (-|[KQkq]{1,4}) (-|[a-h][36]) \d{1,3} \d{1,4}$/;
+/** Only well-formed messages from the page are acted on; anything else is ignored. */
+function valid(m: unknown): m is Load | Predict {
+  if (!m || typeof m !== 'object') return false;
+  const x = m as Record<string, unknown>;
+  if (x.type === 'load') return typeof x.variant === 'string' && VARIANTS.has(x.variant) && typeof x.base === 'string';
+  if (x.type === 'predict') {
+    return Number.isInteger(x.id) && Array.isArray(x.items) && x.items.length > 0 && x.items.length <= 4096
+      && x.items.every((i: any) => i && typeof i.fen === 'string' && FEN.test(i.fen) && Number.isFinite(i.elo) && i.elo >= 0 && i.elo <= 4000);
+  }
+  return false;
+}
+
+self.onmessage = (e: MessageEvent<unknown>) => {
+  // A dedicated worker only hears from the page that created it; still check origin (when set) and shape.
+  if (e.origin && e.origin !== self.location.origin) return;
+  if (!valid(e.data)) return;
   const m = e.data;
   if (m.type === 'load') {
     model = load(m);
