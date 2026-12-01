@@ -5,24 +5,30 @@
  */
 import { Maia3 } from 'maia3-js/web';
 
-type Load = { type: 'load'; variant: '5m' | '23m' | '79m'; base: string };
+type Load = { type: 'load'; variant: '5m' | '23m' | '79m' };
 type Predict = { type: 'predict'; id: number; items: { fen: string; elo: number }[] };
 const post = (m: unknown) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
 
 let model: Promise<Maia3> | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 
-/** The bundled model is only ever fetched from this site's own origin. */
-function ownUrl(base: string, path: string): URL {
-  const url = new URL(path, base);
-  if (url.origin !== self.location.origin || !url.pathname.endsWith(path)) throw new Error('refusing to load the model from another site');
-  return url;
+/**
+ * The bundled model sits next to the app: the worker is built into assets/, the
+ * model into models/. The address comes from the worker's own location, never
+ * from a message. (The second path is where the dev server serves it.)
+ */
+const MODEL_PATHS = ['../models/', '/models/'];
+async function fetchOwn(file: string): Promise<Response> {
+  for (const dir of MODEL_PATHS) {
+    const r = await fetch(new URL(dir + file, self.location.href));
+    if (r.ok) return r;
+  }
+  throw new Error('Could not download the human model');
 }
 
-async function bundledBytes(base: string): Promise<Uint8Array> {
+async function bundledBytes(): Promise<Uint8Array> {
   const parts = await Promise.all([1, 2].map(async (n) => {
-    const r = await fetch(ownUrl(base, `models/maia3_5m.part${n}.b64.txt`));
-    if (!r.ok) throw new Error(`Could not download the human model (HTTP ${r.status})`);
+    const r = await fetchOwn(`maia3_5m.part${n}.b64.txt`);
     const text = atob((await r.text()).trim());
     const out = new Uint8Array(text.length);
     for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
@@ -83,7 +89,7 @@ async function verifiedModel(variant: '23m' | '79m'): Promise<ArrayBuffer> {
 
 async function load(m: Load): Promise<Maia3> {
   if (m.variant === '5m') {
-    const maia = new Maia3({ variant: '5m', modelBytes: await bundledBytes(m.base), executionProviders: ['wasm'] });
+    const maia = new Maia3({ variant: '5m', modelBytes: await bundledBytes(), executionProviders: ['wasm'] });
     await maia.load();
     return maia;
   }
@@ -101,7 +107,7 @@ const FEN = /^[pnbrqkPNBRQK1-8/]{15,90} [wb] (-|[KQkq]{1,4}) (-|[a-h][36]) \d{1,
 function valid(m: unknown): m is Load | Predict {
   if (!m || typeof m !== 'object') return false;
   const x = m as Record<string, unknown>;
-  if (x.type === 'load') return typeof x.variant === 'string' && VARIANTS.has(x.variant) && typeof x.base === 'string';
+  if (x.type === 'load') return typeof x.variant === 'string' && VARIANTS.has(x.variant);
   if (x.type === 'predict') {
     return Number.isInteger(x.id) && Array.isArray(x.items) && x.items.length > 0 && x.items.length <= 4096
       && x.items.every((i: any) => i && typeof i.fen === 'string' && FEN.test(i.fen) && Number.isFinite(i.elo) && i.elo >= 0 && i.elo <= 4000);

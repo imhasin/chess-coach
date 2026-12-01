@@ -130,7 +130,7 @@ function workerHuman(variant: '5m' | '23m' | '79m', onProgress?: (fraction: numb
     }
   };
   w.onerror = (e) => settle.fail(new Error(e.message || 'the model worker failed to start'));
-  w.postMessage({ type: 'load', variant, base: location.href });
+  w.postMessage({ type: 'load', variant });
   const flush = () => {
     scheduled = false;
     const batch = pending; pending = [];
