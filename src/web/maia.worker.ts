@@ -26,6 +26,49 @@ async function bundledBytes(base: string): Promise<Uint8Array> {
   return bytes;
 }
 
+/**
+ * The larger models come from Hugging Face. They are pinned to one revision and
+ * checked against their published SHA-256 before use, so a changed or tampered
+ * file is refused (and the app falls back to the bundled model).
+ */
+const MODEL_REVISION = '2a8295492e802fdea829cc9d30d8ad42fc3c7f72'; // gitleaks:allow (public commit id, not a secret)
+const PINNED: Record<'23m' | '79m', { sha256: string; bytes: number }> = {
+  '23m': { sha256: '6d3431354b6ff7487da940dc60e166dc29bb3d16b5b5a6302f8f62862d27080f', bytes: 92628155 }, // gitleaks:allow (public file hash)
+  '79m': { sha256: '49396a696aca6c7be1e691b0ccf4f878adeb3b97c57084c01527c529c3077a35', bytes: 313330925 }, // gitleaks:allow (public file hash)
+};
+const MODEL_CACHE = 'chess-coach-models-v1';
+
+async function sha256(buf: ArrayBuffer) {
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function verifiedModel(variant: '23m' | '79m'): Promise<ArrayBuffer> {
+  const pin = PINNED[variant];
+  const url = `https://huggingface.co/cemoss17/maia3-onnx/resolve/${MODEL_REVISION}/maia3_${variant}.onnx`;
+  const ok = async (buf: ArrayBuffer | undefined) => !!buf && buf.byteLength === pin.bytes && (await sha256(buf)) === pin.sha256;
+  const cache = await caches.open(MODEL_CACHE).catch(() => undefined);
+  const cached = await (await cache?.match(url))?.arrayBuffer();
+  if (await ok(cached)) return cached!;
+  // A copy saved by an earlier version of the app, if it passes the same check.
+  const legacy = await (await (await caches.open('maia3-js').catch(() => undefined))?.match(`https://huggingface.co/cemoss17/maia3-onnx/resolve/main/maia3_${variant}.onnx`))?.arrayBuffer();
+  if (await ok(legacy)) { await cache?.put(url, new Response(legacy!)).catch(() => {}); return legacy!; }
+  const r = await fetch(url);
+  if (!r.ok || !r.body) throw new Error(`model download failed (HTTP ${r.status})`);
+  const reader = r.body.getReader();
+  const buf = new Uint8Array(pin.bytes);
+  let at = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (at + value.length > pin.bytes) throw new Error('the downloaded model is larger than expected');
+    buf.set(value, at); at += value.length;
+    post({ type: 'progress', loaded: at, total: pin.bytes });
+  }
+  if (!(await ok(buf.buffer))) throw new Error('the downloaded model failed its integrity check');
+  await cache?.put(url, new Response(buf.buffer)).catch(() => {});
+  return buf.buffer;
+}
+
 async function load(m: Load): Promise<Maia3> {
   if (m.variant === '5m') {
     const maia = new Maia3({ variant: '5m', modelBytes: await bundledBytes(m.base), executionProviders: ['wasm'] });
@@ -34,10 +77,7 @@ async function load(m: Load): Promise<Maia3> {
   }
   let gpu = false;
   try { gpu = !!(await (navigator as any).gpu?.requestAdapter()); } catch { /* no GPU */ }
-  const maia = new Maia3({
-    variant: m.variant, executionProviders: gpu ? ['webgpu', 'wasm'] : ['wasm'],
-    onProgress: (loaded: number, total: number) => post({ type: 'progress', loaded, total }),
-  });
+  const maia = new Maia3({ variant: m.variant, modelBytes: await verifiedModel(m.variant), executionProviders: gpu ? ['webgpu', 'wasm'] : ['wasm'] });
   await maia.load();
   post({ type: 'device', gpu });
   return maia;

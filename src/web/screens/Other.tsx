@@ -3,12 +3,13 @@ import { weaknesses, focusTheme, fitLevel, allMistakes } from '../../core/player
 import { analysed, overview } from '../../core/stats';
 import { puzzleList } from '../../core/train';
 import { useNav } from '../main';
+import { validateBackup, MAX_BACKUP_BYTES } from '../../core/backup';
 import { Waiting } from '../Waiting';
 import { dueDrills } from '../../core/drills';
 import { human, playEngine, bestHuman, strongInfo, chosenHumanVariant, wantsFullEngine, type EngineChoice, type HumanChoice } from '../engines';
 import { START_FEN } from '../../core/chess';
 import { claudeStatus, askAI, aiSource, deviceStatus, startDevice, hosted, type DeviceState } from '../coach';
-import { useStore } from '../store';
+import { useStore, type Data } from '../store';
 import { allDrills } from './Drills';
 
 export function Today() {
@@ -156,7 +157,8 @@ export function Settings() {
       <div className="row"><button onClick={download}>Export backup</button>
         <label>Restore backup <input type="file" accept=".json" onChange={async (e) => {
           const f = e.target.files?.[0]; if (!f) return;
-          try { const d = JSON.parse(await f.text()); if (!d.settings || !Array.isArray(d.games)) throw new Error(); replace(d); setMessage('Backup restored.'); } catch { setMessage('That is not a backup from this app.'); }
+          if (f.size > MAX_BACKUP_BYTES) return setMessage('That file is too large to be a backup from this app.');
+          try { const d = validateBackup(JSON.parse(await f.text())); if (!d) throw new Error(); replace(d as Partial<Data>); setMessage('Backup restored.'); } catch { setMessage('That is not a backup from this app.'); }
         }} /></label></div>
       <p className="muted">Uses Stockfish.js and chessground (GPL-3.0), Maia-3 by the University of Toronto CSSLab (AGPL-3.0) through maia3-js (MIT), and chess.js (BSD). This app is free software under AGPL-3.0. <a href="https://github.com/imhasin/chess-coach" target="_blank" rel="noreferrer">Source code</a>.</p>
       {confirming ? <div className="row"><span>Delete all games and progress? This cannot be undone.</span><button onClick={() => { wipe(); setConfirming(false); }}>Yes, delete</button><button onClick={() => setConfirming(false)}>Cancel</button></div> : <button onClick={() => setConfirming(true)}>Delete all data</button>}

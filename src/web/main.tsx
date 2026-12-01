@@ -54,4 +54,9 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<StoreProvider><App /></StoreProvider>);
+// Refuse to run inside another site's frame (clickjacking). GitHub Pages cannot send frame-ancestors.
+let framed = false;
+try { framed = window.top !== window.self && window.top!.location.origin !== location.origin; } catch { framed = true; }
+const root = createRoot(document.getElementById('root')!);
+if (framed) root.render(<p className="pad">Chess Coach only runs in its own tab. <a href={location.href} target="_blank" rel="noopener noreferrer">Open Chess Coach</a></p>);
+else root.render(<StoreProvider><App /></StoreProvider>);

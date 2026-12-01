@@ -1,16 +1,18 @@
-import { useMemo, useRef, useState } from 'react';
-import { dueDrills, mistakeDrill, openingDrill, review, type Drill } from '../../core/drills';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { dueDrills, mistakeDrill, review, type Drill } from '../../core/drills';
 import { allMistakes } from '../../core/playerModel';
-import { openingGroups, puzzleList, buildOpeningLines, type DrillMode, type OpeningGroup, type OpeningLine, type PuzzleItem } from '../../core/train';
+import { openingGroups, puzzleList, facedLines, buildDrill, type DrillMode, type OpeningGroup, type FacedLine, type DrillLine, type PuzzleItem } from '../../core/train';
 import { CONCEPT_LABELS, type Concept } from '../../core/types';
 import { useStore, type Data } from '../store';
 import { useNav } from '../main';
 import { Puzzle } from '../Puzzle';
-import { PuzzleTrainer, LineTrainer } from '../Trainers';
+import { PuzzleTrainer, DrillTrainer } from '../Trainers';
+import { canSpeak } from '../voice';
 import { playEngine, bestHuman } from '../engines';
 import { Waiting } from '../Waiting';
 
-export const allDrills = (d: Data): Drill[] => [...allMistakes(d.reports).map(mistakeDrill), ...d.repertoire.map(openingDrill)];
+// Quick reviews are your mistakes only; openings are trained as whole lines on the openings page.
+export const allDrills = (d: Data): Drill[] => allMistakes(d.reports).map(mistakeDrill);
 const MODE_HELP: Record<DrillMode, string> = {
   human: 'Any sound move counts, and you learn the moves strong human players actually choose. Best for practical play.',
   engine: "Only Stockfish's top moves count (within 2 points of winning chances). Best for learning precise lines.",
@@ -29,21 +31,21 @@ export function Drills({ start }: { start?: string }) {
     <div className="drills">
       <header className="page-head">
         <h1>Drills</h1>
-        <div className="mode">
+        {view === 'puzzles' && <><div className="mode">
           <span>Train with</span>
           <div className="segmented" role="radiogroup" aria-label="Drill style">
             <button role="radio" aria-checked={mode === 'human'} className={mode === 'human' ? 'on' : ''} onClick={() => setMode('human')}>Human moves</button>
             <button role="radio" aria-checked={mode === 'engine'} className={mode === 'engine' ? 'on' : ''} onClick={() => setMode('engine')}>Computer moves</button>
           </div>
         </div>
-        <p className="muted">{MODE_HELP[mode]}</p>
+        <p className="muted">{MODE_HELP[mode]}</p></>}
         <div className="tabs" role="tablist">
           {[['puzzles', 'My puzzles'], ['openings', 'My openings'], ['review', 'Due reviews']].map(([k, label]) => <button key={k} role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{label}</button>)}
         </div>
       </header>
       {!hasGames && <section className="empty"><p>Drills are built from your own games.</p><button className="primary" onClick={() => go('Games')}>Import my games</button></section>}
       {hasGames && view === 'puzzles' && <Puzzles mode={mode} />}
-      {hasGames && view === 'openings' && <Openings mode={mode} />}
+      {hasGames && view === 'openings' && <Openings />}
       {view === 'review' && <Review />}
     </div>
   );
@@ -104,70 +106,121 @@ function Puzzles({ mode }: { mode: DrillMode }) {
   );
 }
 
-function Openings({ mode }: { mode: DrillMode }) {
+function Openings() {
   const { data, update } = useStore();
   const groups = useMemo(() => openingGroups(data.games), [data.games]);
-  const [building, setBuilding] = useState<string>();
-  const [progress, setProgress] = useState('');
-  const [built, setBuilt] = useState<{ d: number; t: number }>();
-  const [session, setSession] = useState<{ group: OpeningGroup; lines: OpeningLine[]; i: number } | null>(null);
-  const alive = useRef(true);
-  const level = data.settings.level;
+  const [open, setOpen] = useState<OpeningGroup | null>(null);
+  if (open) return <OpeningPage group={open} onBack={() => setOpen(null)} />;
+  if (!groups.length) return <p className="muted">No opening has come up in two or more of your games yet.</p>;
+  const side = (c: 'w' | 'b') => groups.filter((g) => g.color === c);
+  return (
+    <>
+      <p className="lede">Pick an opening to see the lines you face in it, ranked by how often, and drill each one from move 1: with Stockfish's best moves, or against the moves human opponents actually play.</p>
+      {(['w', 'b'] as const).filter((c) => side(c).length).map((c) => (
+        <section key={c}>
+          <h2>As {c === 'w' ? 'White' : 'Black'}</h2>
+          <div className="table-wrap"><table className="list">
+            <thead><tr><th>Opening</th><th>Starts with</th><th className="num">Your games</th><th className="num">Score</th><th /></tr></thead>
+            <tbody>{side(c).map((g) => (
+              <tr key={`${g.color}|${g.name}`}>
+                <td>{g.name}</td>
+                <td className="muted">{g.rootSan.map((s, i) => (i % 2 ? s : `${i / 2 + 1}. ${s}`)).join(' ')}</td>
+                <td className="num">{g.games}</td>
+                <td className="num">{g.score}%</td>
+                <td><button className="link" onClick={() => setOpen(g)}>Open</button></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </section>
+      ))}
+    </>
+  );
+}
 
-  async function start(g: OpeningGroup) {
-    const key = lineKey(g, mode, level);
-    let lines = data.openingLines?.[key];
-    if (!lines?.length) {
-      setBuilding(key); setBuilt(undefined); setProgress('Loading the strongest engines…');
+const numberedSan = (san: string[]) => san.map((s, i) => (i % 2 ? s : `${i / 2 + 1}. ${s}`)).join(' ');
+const drillKey = (lineId: string, kind: 'engine' | 'human', level: number) => `${lineId}|${kind}|${Math.round(level / 100) * 100}`;
+
+/** One opening: the lines you face, ranked, each with two kinds of drill. */
+function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: () => void }) {
+  const { data, update } = useStore();
+  const level = data.settings.level;
+  const [lines, setLines] = useState<FacedLine[] | null>(null);
+  const [error, setError] = useState('');
+  const [building, setBuilding] = useState<{ key: string; d: number; t: number } | null>(null);
+  const [active, setActive] = useState<DrillLine | null>(null);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    (async () => {
+      try { const ls = await facedLines(data.games, group, await bestHuman(), level); if (alive.current) setLines(ls); }
+      catch (e) { if (alive.current) setError(`Could not work out the lines: ${(e as Error).message}`); }
+    })();
+  }, [group.name, group.color, level]);
+
+  async function start(line: FacedLine, kind: 'engine' | 'human') {
+    const key = drillKey(line.id, kind, level);
+    let drill = data.openingDrills?.[key];
+    if (!drill) {
+      setBuilding({ key, d: 0, t: 20 });
       try {
-        lines = await buildOpeningLines(playEngine(), await bestHuman(), g, { level, mode, onProgress: (d, t) => { setBuilt({ d, t }); setProgress(`Building lines: ${Math.min(99, Math.round((100 * d) / t))}%`); } });
-        update((d) => ({ openingLines: { ...(d.openingLines ?? {}), [key]: lines! } }));
-      } catch (e) { setProgress(`Could not build lines: ${(e as Error).message}`); setBuilding(undefined); return; }
-      setBuilding(undefined);
+        drill = await buildDrill(playEngine(), await bestHuman(), line, kind, level, { onProgress: (d, t) => alive.current && setBuilding({ key, d, t }) });
+        update((d) => ({ openingDrills: { ...(d.openingDrills ?? {}), [key]: drill! } }));
+      } catch (e) { setError(`Could not build the drill: ${(e as Error).message}`); setBuilding(null); return; }
+      setBuilding(null);
     }
-    if (alive.current && lines.length) setSession({ group: g, lines, i: 0 });
+    if (alive.current) setActive(drill);
   }
 
-  if (session) {
-    const line = session.lines[session.i];
+  if (active) {
     return (
       <>
-        <div className="row"><button onClick={() => setSession(null)}>Back to openings</button></div>
-        <LineTrainer key={`${line.id}|${session.i}`} line={line} index={session.i} total={session.lines.length} onDone={(o) => {
-          update((d) => ({ schedule: review(d.schedule, `l:${line.id}`, o) }));
-          setSession(session.i + 1 < session.lines.length ? { ...session, i: session.i + 1 } : null);
+        <div className="row"><button onClick={() => setActive(null)}>Back to {group.name}</button></div>
+        <DrillTrainer key={active.id} drill={active} voice={!!data.settings.voice && canSpeak()} onDone={(o) => {
+          update((d) => ({ schedule: review(d.schedule, `l:${active.id}`, o) }));
+          setActive(null);
         }} />
       </>
     );
   }
-  if (!groups.length) return <p className="muted">No opening has come up in two or more of your games yet.</p>;
-  const side = (c: 'w' | 'b') => groups.filter((g) => g.color === c);
-  const list = (c: 'w' | 'b') => (
-    <section key={c}>
-      <h2>As {c === 'w' ? 'White' : 'Black'}</h2>
-      <div className="table-wrap"><table className="list">
-        <thead><tr><th>Opening</th><th>Starts with</th><th className="num">Games</th><th className="num">Score</th><th /></tr></thead>
-        <tbody>{side(c).map((g) => {
-          const key = lineKey(g, mode, level);
-          return (
-            <tr key={key}>
-              <td>{g.name}</td>
-              <td className="muted">{g.rootSan.map((s, i) => (i % 2 ? s : `${i / 2 + 1}. ${s}`)).join(' ')}</td>
-              <td className="num">{g.games}</td>
-              <td className="num">{g.score}%</td>
-              <td>{building === key ? <Waiting label={progress} value={built?.d} max={built?.t} estimateMs={built ? undefined : 8000} /> : <button className="link" disabled={!!building} onClick={() => start(g)}>{data.openingLines?.[key] ? 'Drill' : 'Build and drill'}</button>}</td>
-            </tr>
-          );
-        })}</tbody>
-      </table></div>
-    </section>
-  );
+  const status = (id: string) => { const s = data.schedule[`l:${id}`]; return !s ? '' : new Date(s.due) <= new Date() ? 'due' : 'learned'; };
+  const total = lines?.reduce((s, l) => s + l.share, 0) ?? 1;
   return (
-    <>
-      <p className="lede">Each drill teaches the lines most often played against you at your level (predicted by Maia-3, which learned from Lichess games), then a few lines of best play from Stockfish. Your own moves follow the style chosen above.</p>
-      {side('w').length > 0 && list('w')}
-      {side('b').length > 0 && list('b')}
-    </>
+    <section className="opening-page">
+      <div className="row"><button onClick={onBack}>All openings</button></div>
+      <h2>{group.name} as {group.color === 'w' ? 'White' : 'Black'}</h2>
+      <p className="lede">{group.games} of your games, {group.score}% score. These are the lines you face most, from move 1: counted in your games and filled in with what players near {level} play (Maia-3).</p>
+      <div className="row">
+        <span className="muted">Voice explanations</span>
+        {canSpeak() ? <button aria-pressed={!!data.settings.voice} className={data.settings.voice ? 'toggle on' : 'toggle'} onClick={() => update((d) => ({ settings: { ...d.settings, voice: !d.settings.voice } }))}>{data.settings.voice ? 'Voice coach on' : 'Voice coach off'}</button> : <span className="muted">not available in this browser</span>}
+      </div>
+      {error && <p className="error">{error}</p>}
+      {!lines && !error && <Waiting label="Finding the lines you face…" estimateMs={4000} />}
+      {lines && (
+        <div className="table-wrap"><table className="list faced">
+          <thead><tr><th>Line</th><th>How often you face it (among these lines)</th><th className="num">Your games that went this way</th><th>Drill</th></tr></thead>
+          <tbody>{lines.map((l) => {
+            const share = l.share / (total || 1);
+            const kEngine = drillKey(l.id, 'engine', level), kHuman = drillKey(l.id, 'human', level);
+            return (
+              <tr key={l.id}>
+                <td className="line-san">{numberedSan(l.san)}</td>
+                <td><span className="share"><span className="share-bar" style={{ width: `${Math.max(2, share * 100)}%` }} /></span> {Math.max(1, Math.round(share * 100))}%</td>
+                <td className="num">{l.games}</td>
+                <td className="drill-buttons">
+                  {building && (building.key === kEngine || building.key === kHuman)
+                    ? <Waiting label="Preparing the line with explanations…" value={building.d} max={building.t} />
+                    : <>
+                      <button disabled={!!building} onClick={() => start(l, 'engine')} title="Your moves and the main line follow Stockfish's best moves.">Best moves{status(`${l.id}|engine`) === 'due' ? ' (due)' : status(`${l.id}|engine`) ? ' ✓' : ''}</button>
+                      <button disabled={!!building} onClick={() => start(l, 'human')} title="Your opponent plays what players at your level actually play, including the moves that leave theory.">Human opponents{status(`${l.id}|human`) === 'due' ? ' (due)' : status(`${l.id}|human`) ? ' ✓' : ''}</button>
+                    </>}
+                </td>
+              </tr>
+            );
+          })}</tbody>
+        </table></div>
+      )}
+      <p className="muted">Best moves: your moves and the main line follow Stockfish. Human opponents: the other side plays what people at your level really play, and the drill flags each move that leaves the book so you learn how to answer it. Every move comes with its reasons, and the voice coach can read them out.</p>
+    </section>
   );
 }
 

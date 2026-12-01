@@ -9,6 +9,7 @@ import { analysisPool, sideEngine, human } from '../engines';
 import { useStore, type Data, type Site } from '../store';
 import { useNav } from '../main';
 import { Waiting } from '../Waiting';
+import { MAX_PGN_BYTES } from '../../core/backup';
 
 const SPEEDS = ['bullet', 'blitz', 'rapid', 'classical', 'daily'] as const;
 const SITE_NAME: Record<Site, string> = { chesscom: 'Chess.com', lichess: 'Lichess' };
@@ -214,11 +215,12 @@ export function Setup() {
         <label>PGN files <input type="file" multiple disabled={running} accept=".pgn,text/plain" onChange={(e) => {
           const files = [...(e.target.files ?? [])];
           e.target.value = '';
-          if (files.length) importPgn(async () => (await Promise.all(files.map((f) => f.text()))).join('\n\n'));
+          if (files.reduce((s, f) => s + f.size, 0) > MAX_PGN_BYTES) { setImported('Those files are over 100 MB together. Choose fewer files.'); return; }
+        if (files.length) importPgn(async () => (await Promise.all(files.map((f) => f.text()))).join('\n\n'));
         }} /></label>
         <label>Your name in the file, if different <input value={pgnName} onChange={(e) => setPgnName(e.target.value)} /></label>
         <textarea aria-label="PGN text" value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder="Paste one or more games in PGN format" />
-        <button disabled={running || !pasted.trim()} onClick={() => importPgn(async () => pasted)}>Import pasted games</button>
+        <button disabled={running || !pasted.trim() || pasted.length > MAX_PGN_BYTES} onClick={() => importPgn(async () => pasted)}>Import pasted games</button>
       </details>
       <div className="status-block" aria-live="polite">
         <p data-testid="import-status">{imported}</p>

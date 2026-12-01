@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import { applyUci, lineToSan } from '../core/chess';
 import { winChance, POLICY } from '../core/verdict';
-import { acceptedMoves, teachMove, hasClearBest, CONCEPT_TIPS, type DrillMode, type OpeningLine, type PuzzleItem } from '../core/train';
+import { acceptedMoves, teachMove, hasClearBest, CONCEPT_TIPS, type DrillMode, type OpeningLine, type PuzzleItem, type DrillLine, type DrillPly } from '../core/train';
+import { speak, stopSpeaking } from './voice';
 import { CONCEPT_LABELS, type Color, type EngineLine } from '../core/types';
 import { Board } from './Board';
 import { playEngine, bestHuman } from './engines';
@@ -170,6 +171,88 @@ export function LineTrainer({ line, index, total, onDone }: { line: OpeningLine;
         <p className="moves line-moves">{numbered.map((s, i) => <span key={i} className={i < ply ? 'played' : i === ply ? 'next' : 'todo'}>{i < ply || finished ? s : i === ply ? '?' : '…'} </span>)}</p>
         <p role="status">{finished ? (mistakes ? `Line complete with ${mistakes} slip${mistakes > 1 ? 's' : ''}.` : 'Line complete, no slips.') : yours ? message || 'Your move.' : 'Opponent to move…'}</p>
         {finished && <button className="primary" onClick={() => onDone(mistakes > 2 ? 'again' : mistakes ? 'hard' : 'good')}>{index + 1 < total ? 'Next line' : 'Finish'}</button>}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Plays an opening drill from move 1. The opponent's moves play themselves; you
+ * play yours. Every move comes with its reasons, shown and (with the voice coach on) spoken.
+ */
+export function DrillTrainer({ drill, voice, onDone }: { drill: DrillLine; voice: boolean; onDone: (o: Outcome) => void }) {
+  const [ply, setPly] = useState(0);
+  const [slips, setSlips] = useState(0);
+  const [wrong, setWrong] = useState(0);
+  const [message, setMessage] = useState('');
+  const [flash, setFlash] = useState<string>();
+  const top = useScrollIntoView();
+  const speaking = useRef<Promise<void>>(Promise.resolve());
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; stopSpeaking(); }, []);
+  const board = (n: number) => { const g = new Chess(); for (const p of drill.plies.slice(0, n)) applyUci(g, p.uci); return g; };
+  const g = board(ply);
+  const cur = drill.plies[ply];
+  const finished = ply >= drill.plies.length;
+  const last = ply > 0 ? drill.plies[ply - 1] : undefined;
+  const say = (p: DrillPly, prefix = '') => { if (voice) speaking.current = speak(`${prefix}${p.yours ? 'You play' : 'They play'} ${p.san}. ${p.why.join(' ')}`); };
+
+  // The opponent's moves play themselves, after any explanation being spoken has finished.
+  useEffect(() => {
+    if (finished || !cur || cur.yours) return;
+    let cancelled = false;
+    (async () => {
+      await speaking.current;
+      await new Promise((r) => setTimeout(r, 650));
+      if (cancelled || !alive.current) return;
+      say(cur);
+      setPly((p) => p + 1);
+    })();
+    return () => { cancelled = true; };
+  }, [ply, finished]);
+  useEffect(() => { if (finished && voice) speak(slips ? `Line complete, with ${slips} slip${slips > 1 ? 's' : ''}.` : 'Line complete, no slips.'); }, [finished]);
+
+  function attempt(uci: string) {
+    if (!cur || !cur.yours || finished) return;
+    if (uci === cur.uci || cur.accepted.includes(uci)) {
+      const alt = uci !== cur.uci;
+      setWrong(0); setFlash(undefined);
+      setMessage(alt ? `Also good: Stockfish rates it about as well. This line continues with ${cur.san}.` : '');
+      say(cur, alt ? 'Also good. ' : 'Correct. ');
+      setPly(ply + 1);
+      return;
+    }
+    setSlips((x) => x + 1); setWrong((w) => w + 1);
+    setFlash(uci);
+    setMessage(wrong === 0 ? `Not this one. Clue: ${cur.why.find((w) => !/Stockfish|position is|You are/.test(w)) ?? 'look at what your pieces need.'}` : `The move is ${cur.san}.`);
+    setTimeout(() => setFlash(undefined), 650);
+  }
+  const shown = flash ? (() => { const x = new Chess(g.fen()); applyUci(x, flash); return x.fen(); })() : g.fen();
+  const numbered = drill.plies.map((p, i) => (i % 2 ? p.san : `${i / 2 + 1}. ${p.san}`));
+  const history = drill.plies.slice(0, ply).map((p, i) => ({ p, i })).reverse();
+  const prepNote = cur?.yours && last?.outOfPrep ? `${last.san} leaves the book. How do you answer?` : '';
+  return (
+    <div className="trainer" ref={top}>
+      <Board fen={shown} orientation={drill.color} interactive={!!cur?.yours && !finished && !flash} lastMove={last?.uci} onMove={attempt}
+        arrows={cur?.yours && wrong >= 2 ? [{ uci: cur.uci, brush: 'green' }] : []} />
+      <div className="trainer-panel">
+        <p className="eyebrowless">{drill.kind === 'engine' ? 'Best moves (Stockfish)' : 'Human opponents (out of prep)'}: move {Math.min(Math.ceil(drill.plies.length / 2), Math.floor(ply / 2) + 1)} of {Math.ceil(drill.plies.length / 2)}</p>
+        <h2>{drill.opening}</h2>
+        <Waiting value={ply} max={drill.plies.length} />
+        <p className="moves line-moves">{numbered.map((s, i) => <span key={i} className={i < ply ? 'played' : i === ply ? 'next' : 'todo'}>{i < ply || finished ? s : i === ply ? '?' : '…'} </span>)}</p>
+        <p role="status" className={finished ? 'good' : ''}>{finished ? (slips ? `Line complete with ${slips} slip${slips > 1 ? 's' : ''}.` : 'Line complete, no slips.') : cur?.yours ? message || prepNote || 'Your move.' : 'Opponent to move…'}</p>
+        {last && (
+          <div className={`why ${last.outOfPrep ? 'prep' : ''}`} data-testid="why">
+            <h3>{last.yours ? 'Why' : 'They played'} {last.san}{last.yours ? '' : last.outOfPrep ? ' (out of book)' : ''}</h3>
+            <ul>{last.why.map((w) => <li key={w}>{w}</li>)}</ul>
+          </div>
+        )}
+        {finished && <div className="row"><button className="primary" onClick={() => onDone(slips > 2 ? 'again' : slips ? 'hard' : 'good')}>Done</button></div>}
+        {history.length > 1 && (
+          <details className="why-history"><summary>Earlier moves explained</summary>
+            {history.slice(1).map(({ p, i }) => <div key={i} className="why small"><strong>{numbered[i]}</strong> {p.why.join(' ')}</div>)}
+          </details>
+        )}
       </div>
     </div>
   );

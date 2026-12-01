@@ -213,7 +213,9 @@ export async function fetchChessCom(username: string, max: number, fetcher: Fetc
   const { archives } = await json(`${base}/games/archives`);
   const out: Game[] = [];
   let scanned = 0;
-  for (const url of [...(archives ?? [])].reverse()) {
+  // Only follow archive links that point at this player's monthly archives on the API.
+  const archivePattern = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/games/\\d{4}/\\d{2}$`);
+  for (const url of [...(Array.isArray(archives) ? archives : [])].filter((u: unknown) => typeof u === 'string' && archivePattern.test(u)).reverse()) {
     let games: any[];
     try { ({ games } = await json(url)); }
     catch (e) {

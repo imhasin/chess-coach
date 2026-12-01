@@ -8,7 +8,7 @@ import type { Card } from '../core/openings';
 import type { Schedule } from '../core/drills';
 import type { FactPacket } from '../core/explain';
 import type { SiteRating } from '../core/games';
-import type { DrillMode, OpeningLine } from '../core/train';
+import type { DrillMode, OpeningLine, DrillLine } from '../core/train';
 import type { EngineChoice, HumanChoice } from './engines';
 
 export type Site = 'chesscom' | 'lichess';
@@ -27,6 +27,8 @@ export interface Data {
   profile?: LevelChoice & { phases?: Partial<Record<'opening' | 'middlegame' | 'endgame', { level: number; positions: number }>>; site?: { site: Site; user: string; ratings: SiteRating[] } };
   /** built opening drill lines, by opening, colour, drill mode and level */
   openingLines?: Record<string, OpeningLine[]>;
+  /** built opening drills (best-move and human-opponent lines), by drill id and level */
+  openingDrills?: Record<string, DrillLine>;
   games: Game[];
   reports: GameReport[];
   repertoire: Card[];

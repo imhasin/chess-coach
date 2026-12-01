@@ -13,13 +13,19 @@ function pickVoice() {
 }
 if (canSpeak()) { pickVoice(); speechSynthesis.addEventListener?.('voiceschanged', pickVoice); }
 
-export function speak(text: string) {
-  if (!canSpeak() || !text.trim()) return;
+/** Speaks the text (moves read as words). Resolves when it has been said, or after a time limit. */
+export function speak(text: string): Promise<void> {
+  if (!canSpeak() || !text.trim()) return Promise.resolve();
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(speakable(text));
   if (voice) u.voice = voice;
   u.rate = 1.02;
-  speechSynthesis.speak(u);
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(limit); resolve(); };
+    const limit = setTimeout(done, 1500 + text.length * 90);
+    u.onend = done; u.onerror = done;
+    speechSynthesis.speak(u);
+  });
 }
 export const stopSpeaking = () => { if (canSpeak()) speechSynthesis.cancel(); };
 

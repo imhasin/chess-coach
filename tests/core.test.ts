@@ -110,12 +110,12 @@ describe('import', () => {
     const raw = (id: string, rules = 'chess') => ({ uuid: id, rules, pgn: PGN, end_time: 1, time_class: 'rapid', white: { username: 'Me', rating: 1200 }, black: { username: 'Them', rating: 1250 } });
     const fetcher: Fetcher = async (u) => {
       urls.push(u); peak = Math.max(peak, ++active); await Promise.resolve(); active--;
-      if (u.endsWith('archives')) return respond({ archives: ['m/10', 'm/11'] });
-      return respond({ games: u === 'm/11' ? [raw('c'), raw('v', 'chess960')] : [raw('a'), raw('b')] });
+      if (u.endsWith('archives')) return respond({ archives: ['https://api.chess.com/pub/player/me/games/2026/10', 'https://api.chess.com/pub/player/me/games/2026/11'] });
+      return respond({ games: u === 'https://api.chess.com/pub/player/me/games/2026/11' ? [raw('c'), raw('v', 'chess960')] : [raw('a'), raw('b')] });
     };
     const games = await fetchChessCom('me', 2, fetcher);
     expect(games.map((g) => g.id)).toEqual(['chesscom-c', 'chesscom-b']);
-    expect(urls[1]).toBe('m/11'); expect(peak).toBe(1);
+    expect(urls[1]).toBe('https://api.chess.com/pub/player/me/games/2026/11'); expect(peak).toBe(1);
   });
   it('reads Lichess NDJSON and skips unfinished games and variants', async () => {
     const raw = (id: string, status: string, variant = 'standard') => JSON.stringify({ id, status, variant, speed: 'blitz', createdAt: 5, pgn: PGN, players: { white: { user: { name: 'Me' }, rating: 1500 }, black: { user: { name: 'T' }, rating: 1400 } } });
@@ -190,7 +190,7 @@ describe('bulk import and coach setup', () => {
   it('filters by speed, waits out a rate limit, and keeps games if a later month fails', async () => {
     let limited = false; const waits: number[] = []; let warning = '';
     const games = await fetchCC('me', 50, async (u) => {
-      if (u.endsWith('archives')) return reply({ archives: ['x/2026/09', 'x/2026/10', 'x/2026/11'] });
+      if (u.endsWith('archives')) return reply({ archives: ['https://api.chess.com/pub/player/me/games/2026/09', 'https://api.chess.com/pub/player/me/games/2026/10', 'https://api.chess.com/pub/player/me/games/2026/11'] });
       if (u.endsWith('11') && !limited) { limited = true; return reply({}, 429); }
       if (u.endsWith('09')) return reply({}, 500);
       const n = u.endsWith('11') ? 100 : 0;
@@ -261,7 +261,7 @@ describe('import filters and clocks', () => {
   const rawCC = (i: number, rating: number) => ({ uuid: `${i}`, rules: 'chess', pgn: PGN, time_class: 'rapid', end_time: i, white: { username: 'Me', rating }, black: { username: 'T', rating: 1500 } });
   it('keeps only Chess.com games inside a rating range, scanning older months', async () => {
     const games = await fetchCC('me', 2, async (u) => {
-      if (u.endsWith('archives')) return reply({ archives: ['x/2026/10', 'x/2026/11'] });
+      if (u.endsWith('archives')) return reply({ archives: ['https://api.chess.com/pub/player/me/games/2026/10', 'https://api.chess.com/pub/player/me/games/2026/11'] });
       return u.endsWith('11') ? reply({ games: [rawCC(10, 1700), rawCC(11, 1650)] }) : reply({ games: [rawCC(1, 1520), rawCC(2, 1490), rawCC(3, 1600)] });
     }, { minRating: 1500, maxRating: 1600 });
     expect(games.map((g) => g.myRating)).toEqual([1600, 1520]);
@@ -291,5 +291,29 @@ describe('game links', () => {
     expect(safeGameUrl('javascript:alert(1)')).toBeUndefined();
     expect(safeGameUrl('https://evil.example/lichess.org')).toBeUndefined();
     expect(safeGameUrl('http://lichess.org/abc')).toBeUndefined();
+  });
+});
+
+import { validateBackup } from '../src/core/backup';
+describe('backup restore', () => {
+  it('accepts a real backup and drops unknown fields', () => {
+    const ok = validateBackup({ settings: { level: 1200, evil: { x: 1 } }, games: [{ id: 'a', moves: ['e2e4'] }], reports: [], extra: 1 });
+    expect(ok).toMatchObject({ settings: { level: 1200 }, games: [{ id: 'a' }] });
+    expect(ok).not.toHaveProperty('extra');
+    expect((ok!.settings as any).evil).toBeUndefined();
+  });
+  it('rejects things that are not backups', () => {
+    expect(validateBackup(null)).toBeNull();
+    expect(validateBackup({ settings: {}, games: [{ id: 1, moves: [] }] })).toBeNull();
+    expect(validateBackup({ settings: {}, games: [{ id: 'a', moves: ['<script>'] }] })).toBeNull();
+  });
+});
+
+describe('chess.com archive links', () => {
+  it('ignores archive links that point anywhere else', async () => {
+    const urls: string[] = [];
+    const reply = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => '' });
+    await fetchChessCom('me', 5, async (u) => { urls.push(u); return u.endsWith('archives') ? reply({ archives: ['https://evil.example/x', 'https://api.chess.com/pub/player/me/games/2026/11'] }) : reply({ games: [] }); });
+    expect(urls).toEqual(['https://api.chess.com/pub/player/me/games/archives', 'https://api.chess.com/pub/player/me/games/2026/11']);
   });
 });

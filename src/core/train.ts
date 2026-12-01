@@ -4,6 +4,7 @@ import { winChance, POLICY } from './verdict';
 import type { Color, Concept, Engine, EngineLine, HumanModel } from './types';
 import type { Game } from './games';
 import type { Mistake } from './analysis';
+import { explainMove, evalPhrase } from './why';
 
 /** human: any sound move counts and the most natural one is taught. engine: only Stockfish's top choices count. */
 export type DrillMode = 'human' | 'engine';
@@ -176,3 +177,142 @@ export function puzzleList(mistakes: Mistake[], now = Date.now()): PuzzleItem[] 
 /** A puzzle continues while there is one clearly best move for you. */
 export const hasClearBest = (lines: EngineLine[], gap = 8) =>
   lines.length > 0 && (lines.length < 2 || winChance(lines[0]) - winChance(lines[1]) >= gap || lines[0].mate !== undefined && lines[0].mate > 0);
+
+// ---------- Opening trainer: lines you face, drilled from move 1 ----------
+
+export interface FacedLine {
+  id: string; color: Color; opening: string;
+  /** the line from move 1 (UCI): your usual moves, and the replies you face */
+  moves: string[]; san: string[];
+  /** share of your games in this opening (at your level) that reach the end of the line */
+  share: number;
+  /** how many of your own games went this way (up to the last reply seen in them) */
+  games: number;
+}
+
+/** How strongly your own games count against Maia's prediction for players at your level. */
+const GAME_WEIGHT = 8;
+
+/**
+ * The lines you meet in one opening, from move 1. At your turns the line follows
+ * the move you usually play; at the opponent's turns it branches on replies you
+ * face, counting your games and filling gaps with what players at your level play.
+ */
+export async function facedLines(games: Game[], group: OpeningGroup, human: HumanModel, level: number, o: { plies?: number; maxLines?: number; minShare?: number } = {}): Promise<FacedLine[]> {
+  const plies = o.plies ?? 12, maxLines = o.maxLines ?? 8, minShare = o.minShare ?? 0.08;
+  const mine = games.filter((g) => g.opening === group.name && g.color === group.color && g.source !== 'coach');
+  const out: FacedLine[] = [];
+  const frontier: { moves: string[]; p: number; seen: number }[] = [{ moves: [], p: 1, seen: mine.length }];
+  while (frontier.length && out.length < maxLines) {
+    frontier.sort((a, b) => b.p - a.p);
+    const cur = frontier.shift()!;
+    const g = new Chess();
+    for (const u of cur.moves) applyUci(g, u);
+    const following = mine.filter((x) => cur.moves.every((u, i) => x.moves[i] === u));
+    if (cur.moves.length >= plies || g.isGameOver()) {
+      const san = lineToSan(new Chess().fen(), cur.moves, 40);
+      out.push({ id: `${group.color}|${group.name}|${cur.moves.join('')}`, color: group.color, opening: group.name, moves: cur.moves, san, share: cur.p, games: cur.seen });
+      continue;
+    }
+    const counts = new Map<string, number>();
+    for (const x of following) { const u = x.moves[cur.moves.length]; if (u) counts.set(u, (counts.get(u) ?? 0) + 1); }
+    if (g.turn() === group.color) {
+      // Your usual move; where your games run out, the move players a bit above your level prefer.
+      const usual = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? [...(await human.predict(g.fen(), level + POLICY.targetStep))].sort((a, b) => b[1] - a[1])[0]?.[0];
+      if (usual) frontier.push({ moves: [...cur.moves, usual], p: cur.p, seen: Math.min(cur.seen, following.filter((x) => x.moves[cur.moves.length] === usual).length || cur.seen) });
+      continue;
+    }
+    const prior = await human.predict(g.fen(), level);
+    const n = following.length;
+    const share = new Map<string, number>();
+    for (const u of new Set([...prior.keys(), ...counts.keys()])) share.set(u, ((counts.get(u) ?? 0) * GAME_WEIGHT + (prior.get(u) ?? 0) * GAME_WEIGHT) / (n * GAME_WEIGHT + GAME_WEIGHT));
+    const replies = [...share].sort((a, b) => b[1] - a[1]).filter(([, s], i) => i === 0 || s >= minShare).slice(0, 3);
+    // Your games stop counting once the line leaves them; the count is how many went this way that far.
+    for (const [u, s] of replies) frontier.push({ moves: [...cur.moves, u], p: cur.p * s, seen: counts.get(u) ?? (following.length ? 0 : cur.seen) });
+  }
+  return out.sort((a, b) => b.share - a.share);
+}
+
+export interface DrillPly {
+  uci: string; san: string; yours: boolean;
+  /** moves that also count as correct for you (within the engine tolerance) */
+  accepted: string[];
+  bestSan: string; loss: number;
+  /** share of players at your level who play this (opponent moves) */
+  share?: number;
+  /** an opponent move that leaves the engine's best line by a clear margin */
+  outOfPrep?: boolean;
+  why: string[];
+}
+export interface DrillLine { id: string; kind: 'engine' | 'human'; color: Color; opening: string; faced: string; plies: DrillPly[] }
+
+const pct = (p: number) => `${Math.max(1, Math.round(p * 100))}%`;
+
+/**
+ * A full line from move 1, with a reason for every move.
+ * engine: you face the line's replies, then both sides play Stockfish's best moves.
+ * human: your moves are Stockfish's best; the opponent plays what players at your
+ * level most often play, so the drill shows what to do when they leave theory.
+ */
+export async function buildDrill(engine: Engine, human: HumanModel, line: FacedLine, kind: 'engine' | 'human', level: number, o: { plies?: number; depth?: number; onProgress?: (d: number, t: number) => void } = {}): Promise<DrillLine> {
+  const total = o.plies ?? 20, depth = o.depth ?? 14;
+  const g = new Chess();
+  const plies: DrillPly[] = [];
+  let onLine = true;
+  // A drill always ends on your move, so an opponent's last move never goes unanswered.
+  for (let i = 0; (i < total || g.turn() === line.color) && i < total + 1 && !g.isGameOver(); i++) {
+    const fen = g.fen();
+    const yours = g.turn() === line.color;
+    const lines = await engine.analyse(fen, { depth, multipv: 3, movetime: 2000 });
+    if (!lines.length) break;
+    const best = lines[0];
+    let uci: string;
+    let share: number | undefined;
+    let keptYours = false;
+    if (yours) {
+      // Inside your line, keep your repertoire move when it is sound, so the drill stays in your opening.
+      const planned = onLine && i < line.moves.length ? line.moves[i] : undefined;
+      uci = best.move;
+      if (planned && planned !== best.move) {
+        const mine = lines.find((l) => l.move === planned) ?? (await engine.analyse(fen, { depth, searchMoves: [planned], movetime: 1500 }))[0];
+        if (mine && winChance(best) - winChance(mine) < POLICY.soundLoss) { uci = planned; keptYours = true; }
+      }
+    } else {
+      const probs = await human.predict(fen, level);
+      const faced = onLine && i < line.moves.length ? line.moves[i] : undefined;
+      if (faced) uci = faced;
+      else if (kind === 'engine') uci = best.move;
+      else uci = [...probs].sort((a, b) => b[1] - a[1])[0]?.[0] ?? best.move;
+      share = probs.get(uci);
+    }
+    if (onLine && line.moves[i] !== undefined && line.moves[i] !== uci) onLine = false;
+    let loss = 0;
+    if (uci !== best.move) {
+      const known = lines.find((l) => l.move === uci) ?? (await engine.analyse(fen, { depth, searchMoves: [uci], movetime: 1500 }))[0];
+      loss = known ? Math.max(0, winChance(best) - winChance(known)) : 0;
+    }
+    const san = lineToSan(fen, [uci])[0];
+    const bestSan = lineToSan(fen, [best.move])[0];
+    const prev = plies[plies.length - 1];
+    const why = explainMove(fen, uci, prev ? { uci: prev.uci, captured: /x/.test(prev.san) } : undefined);
+    // Engine context, from your side of the board.
+    const after = new Chess(fen); applyUci(after, uci);
+    const reply = after.isGameOver() ? undefined : (await engine.analyse(after.fen(), { depth: Math.max(10, depth - 2), movetime: 1200 }))[0];
+    const forYou = reply ? (yours ? 100 - winChance(reply) : winChance(reply)) : after.isCheckmate() ? (yours ? 100 : 0) : 50;
+    const outOfPrep = !yours && loss >= 3;
+    if (yours) {
+      if (prev?.outOfPrep) why.unshift(`This is how to answer ${prev.san}.`);
+      if (keptYours) why.push(`Your repertoire move and sound; Stockfish's first choice is ${bestSan}, which also works.`);
+      else why.push(lines.length > 1 && winChance(lines[0]) - winChance(lines[1]) >= 5 ? "Stockfish's clear first choice: the alternatives are noticeably worse." : "Stockfish's top choice.");
+    } else {
+      if (share !== undefined) why.push(`${pct(share)} of players at your level play this.`);
+      if (outOfPrep) why.push(loss >= 10 ? `This is a mistake: ${bestSan} was best. Look for a way to punish it.` : `This leaves the best line (${bestSan} was best), which gives you a small chance.`);
+      else if (uci !== best.move) why.push(`A sound alternative to ${bestSan}.`);
+    }
+    why.push(evalPhrase(forYou));
+    plies.push({ uci, san, yours, accepted: yours ? [...new Set([uci, ...acceptedMoves(lines, 'engine')])] : [uci], bestSan, loss, share, outOfPrep, why });
+    applyUci(g, uci);
+    o.onProgress?.(i + 1, total);
+  }
+  return { id: `${line.id}|${kind}`, kind, color: line.color, opening: line.opening, faced: line.id, plies };
+}

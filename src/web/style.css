@@ -255,3 +255,15 @@ button.toggle.on { border-color: var(--accent); background: var(--accent-soft); 
 @keyframes slide { from { left: -35%; } to { left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .bar-wait.indeterminate > span { animation: none; width: 100%; opacity: .4; } }
 .engine-status .waiting { margin: 0; min-width: 220px; }
+
+/* Opening trainer */
+.faced .line-san { font-size: 13px; max-width: 46ch; }
+.share { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--line); vertical-align: middle; overflow: hidden; }
+.share-bar { display: block; height: 100%; background: var(--s1); }
+.drill-buttons { display: flex; flex-wrap: wrap; gap: 6px; min-width: 220px; }
+.drill-buttons button { padding: 6px 10px; font-size: 13px; }
+.why { margin: 12px 0; padding: 12px 14px; border-radius: var(--radius); background: var(--surface-2); border-left: 3px solid var(--s1); }
+.why.prep { border-left-color: var(--accent); }
+.why h3 { margin: 0 0 6px; }
+.why ul { margin: 0; padding-left: 18px; }
+.why.small { font-size: 13px; padding: 8px 10px; margin: 6px 0; }
