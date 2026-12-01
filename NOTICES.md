@@ -5,8 +5,9 @@ Chess Coach is free software under the GNU Affero General Public License v3.0 or
 | Component | Version | Licence | Source |
 |---|---|---|---|
 | Maia-3 5M model (University of Toronto CSSLab), ONNX export via maia3-js | 0.2.0 | AGPL-3.0 (the Maia-3 repository's licence; the model card defers to it) | https://github.com/CSSLab/maia3 · https://huggingface.co/UofTCSSLab/Maia3-5M |
+| Maia-3 23M and 79M (downloaded at run time, not stored in this repository) | | AGPL-3.0 | https://huggingface.co/cemoss17/maia3-onnx |
 | maia3-js (Cem Unuvar) | 0.2.0 | MIT | https://www.npmjs.com/package/maia3-js |
-| Stockfish.js (Stockfish 19, lite single-threaded build) | 19.0.1 | GPL-3.0 | https://github.com/nmrugg/stockfish.js · https://github.com/official-stockfish/Stockfish |
+| Stockfish.js (Stockfish 19, full and lite single-threaded builds) | 19.0.1 | GPL-3.0 | https://github.com/nmrugg/stockfish.js · https://github.com/official-stockfish/Stockfish |
 | chessground | 10.1.1 | GPL-3.0-or-later | https://github.com/lichess-org/chessground |
 | chess.js | 1.4.0 | BSD-2-Clause | https://github.com/jhlywa/chess.js |
 | ONNX Runtime Web | 1.31.1 | MIT | https://github.com/microsoft/onnxruntime |

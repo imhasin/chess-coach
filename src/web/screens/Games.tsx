@@ -4,6 +4,7 @@ import { mistakeDrill } from '../../core/drills';
 import { useStore } from '../store';
 import { Puzzle } from '../Puzzle';
 import { Setup } from './Setup';
+import { gameAccuracy } from '../../core/stats';
 
 export function Games() {
   const { data } = useStore();
@@ -23,17 +24,18 @@ export function Games() {
       )}
       <div hidden={!!review}>
       <Setup />
-      <div className="card">
+      <section className="panel-card">
         <h2>Your games</h2>
-        <table><thead><tr><th>Date</th><th>Opponent</th><th>Colour</th><th>Result</th><th>Mistakes</th><th /></tr></thead>
+        <table className="list"><thead><tr><th>Date</th><th>Opponent</th><th>Colour</th><th>Result</th><th className="num">Accuracy</th><th className="num">Mistakes</th><th /></tr></thead>
           <tbody>{[...data.games].sort((a, b) => b.playedAt - a.playedAt).slice(0, 100).map((g) => {
             const r = data.reports.find((x) => x.gameId === g.id);
             const key = r ? [...r.mistakes].sort((a, b) => b.loss - a.loss).slice(0, 3).sort((a, b) => a.ply - b.ply) : [];
-            return <tr key={g.id}><td>{new Date(g.playedAt).toLocaleDateString()}</td><td>{g.opponent}</td><td>{g.color === 'w' ? 'White' : 'Black'}</td><td>{g.result}</td><td>{r ? r.mistakes.length : '–'}</td><td>{key.length > 0 && <button onClick={() => setReview({ list: key, i: 0 })}>Review</button>}</td></tr>;
+            const acc = r?.losses ? Math.round(gameAccuracy(r)) : undefined;
+            return <tr key={g.id}><td>{g.url ? <a href={g.url} target="_blank" rel="noreferrer">{new Date(g.playedAt).toLocaleDateString()}</a> : new Date(g.playedAt).toLocaleDateString()}</td><td>{g.opponent}{g.opponentRating ? ` (${g.opponentRating})` : ''}</td><td>{g.color === 'w' ? 'White' : 'Black'}</td><td className={`res ${g.result}`}>{g.result}</td><td className="num">{acc ?? '–'}</td><td className="num">{r ? r.mistakes.length : '–'}</td><td>{key.length > 0 && <button className="link" onClick={() => setReview({ list: key, i: 0 })}>Review</button>}</td></tr>;
           })}</tbody></table>
         {!data.games.length && <p className="muted">No games yet.</p>}
         {data.games.length > 100 && <p className="muted">Showing the newest 100 of {data.games.length}.</p>}
-      </div>
+      </section>
       </div>
     </>
   );

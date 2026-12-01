@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { applyUci } from './chess';
+import { applyUci, phaseOf } from './chess';
 import { CONCEPT_LABELS, type Concept, type HumanModel } from './types';
 import type { Game } from './games';
 import type { GameReport, Mistake } from './analysis';
@@ -66,13 +66,41 @@ export async function fitLevel(human: HumanModel, games: Game[], maxPositions = 
   const scores: { elo: number; score: number }[] = [];
   let done = 0;
   for (const elo of ELO_GRID) {
-    let score = 0;
-    for (const p of positions) {
-      score += Math.log(Math.max(1e-4, (await human.predict(p.fen, elo)).get(p.uci) ?? 0));
-      onProgress?.(++done, positions.length * ELO_GRID.length);
-    }
-    scores.push({ elo, score: score / positions.length });
+    // Concurrent calls let the model batch them, which is much faster than one at a time.
+    const probs = await Promise.all(positions.map((p) => human.predict(p.fen, elo).then((m) => { onProgress?.(++done, positions.length * ELO_GRID.length); return m.get(p.uci) ?? 0; })));
+    scores.push({ elo, score: probs.reduce((s, p) => s + Math.log(Math.max(1e-4, p)), 0) / positions.length });
   }
   const best = scores.reduce((a, b) => (b.score > a.score ? b : a));
   return { level: best.elo, positions: positions.length, scores };
+}
+
+/** The level your moves match best in each phase (opening, middlegame, endgame). Needs 20+ positions per phase. */
+export async function fitLevelByPhase(human: HumanModel, games: Game[], perPhase = 40, around?: number) {
+  // Near a known overall level, only nearby settings need testing.
+  const grid = around === undefined ? ELO_GRID : ELO_GRID.filter((e) => Math.abs(e - around) <= 600);
+  const buckets: Record<'opening' | 'middlegame' | 'endgame', { fen: string; uci: string }[]> = { opening: [], middlegame: [], endgame: [] };
+  for (const game of [...games].sort((a, b) => b.playedAt - a.playedAt)) {
+    const board = new Chess();
+    for (let i = 0; i < game.moves.length; i++) {
+      const fen = board.fen();
+      if (!applyUci(board, game.moves[i])) break;
+      // Your moves only, skipping the first few memorised ones and forced moves.
+      if (i < 6 || (i % 2 === 0) !== (game.color === 'w') || new Chess(fen).moves().length < 2) continue;
+      const b = buckets[phaseOf(fen)];
+      if (b.length < perPhase && i % 3 !== 0) b.push({ fen, uci: game.moves[i] });
+    }
+    if (Object.values(buckets).every((b) => b.length >= perPhase)) break;
+  }
+  const out: Partial<Record<keyof typeof buckets, { level: number; positions: number }>> = {};
+  for (const [phase, positions] of Object.entries(buckets) as [keyof typeof buckets, { fen: string; uci: string }[]][]) {
+    if (positions.length < 20) continue;
+    let best = { elo: 0, score: -Infinity };
+    for (const elo of grid) {
+      const probs = await Promise.all(positions.map((p) => human.predict(p.fen, elo).then((m) => m.get(p.uci) ?? 0)));
+      const score = probs.reduce((s, p) => s + Math.log(Math.max(1e-4, p)), 0) / positions.length;
+      if (score > best.score) best = { elo, score };
+    }
+    out[phase] = { level: best.elo, positions: positions.length };
+  }
+  return out;
 }

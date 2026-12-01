@@ -3,7 +3,7 @@ export type Color = 'w' | 'b';
 /** One engine line. cp/mate are from the side to move in the analysed position. */
 export interface EngineLine { move: string; cp?: number; mate?: number; pv: string[]; depth: number }
 
-export interface SearchOptions { depth?: number; multipv?: number; searchMoves?: string[] }
+export interface SearchOptions { depth?: number; multipv?: number; searchMoves?: string[]; /** stop after this many ms even if the depth is not reached */ movetime?: number }
 
 export interface Engine {
   analyse(fen: string, opts?: SearchOptions): Promise<EngineLine[]>;

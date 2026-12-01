@@ -195,7 +195,7 @@ describe('bulk import and coach setup', () => {
       if (u.endsWith('09')) return reply({}, 500);
       const n = u.endsWith('11') ? 100 : 0;
       return reply({ games: [raw(n + 1, 'rapid'), raw(n + 2, 'bullet')] });
-    }, undefined, { timeClasses: ['rapid'], sleep: async (ms) => { if (ms) waits.push(ms); }, onWarning: (w) => { warning = w; } });
+    }, { timeClasses: ['rapid'], sleep: async (ms: number) => { if (ms) waits.push(ms); }, onWarning: (w: string) => { warning = w; } });
     expect(games.map((g) => g.id)).toEqual(['chesscom-101', 'chesscom-1']);
     expect(waits).toEqual([60000]);
     expect(warning).toContain('Kept 2 games');
@@ -252,5 +252,33 @@ describe('live-test fixes', () => {
   it('leaves bullet and daily games out of the level fit', () => {
     const g = gameFromPgn(PGN, ['me'])!;
     expect(fitGames(['bullet', 'daily', 'rapid', 'blitz'].map((timeClass) => ({ ...g, timeClass }))).map((x) => x.timeClass)).toEqual(['rapid', 'blitz']);
+  });
+});
+
+
+describe('import filters and clocks', () => {
+  const reply = (body: unknown, status = 200) => ({ ok: status === 200, status, json: async () => body, text: async () => (typeof body === 'string' ? body : '') });
+  const rawCC = (i: number, rating: number) => ({ uuid: `${i}`, rules: 'chess', pgn: PGN, time_class: 'rapid', end_time: i, white: { username: 'Me', rating }, black: { username: 'T', rating: 1500 } });
+  it('keeps only Chess.com games inside a rating range, scanning older months', async () => {
+    const games = await fetchCC('me', 2, async (u) => {
+      if (u.endsWith('archives')) return reply({ archives: ['x/2026/10', 'x/2026/11'] });
+      return u.endsWith('11') ? reply({ games: [rawCC(10, 1700), rawCC(11, 1650)] }) : reply({ games: [rawCC(1, 1520), rawCC(2, 1490), rawCC(3, 1600)] });
+    }, { minRating: 1500, maxRating: 1600 });
+    expect(games.map((g) => g.myRating)).toEqual([1600, 1520]);
+  });
+  it('streams Lichess games and filters by rating without asking for a fixed max', async () => {
+    let url = '';
+    const line = (id: string, rating: number) => JSON.stringify({ id, status: 'mate', variant: 'standard', speed: 'correspondence', createdAt: 5, pgn: PGN, clock: { initial: 600, increment: 5 }, players: { white: { user: { name: 'Me' }, rating }, black: { user: { name: 'T' }, rating: 1500 } } });
+    const games = await fetchLichess('me', 5, async (u) => { url = u; return reply([line('a', 1450), line('b', 1550), line('c', 1580)].join('\n')); }, { minRating: 1500, maxRating: 1600, timeClasses: ['daily'] });
+    expect(games.map((g) => g.id)).toEqual(['lichess-b', 'lichess-c']);
+    expect(games[0]).toMatchObject({ timeClass: 'daily', base: 600, increment: 5, url: 'https://lichess.org/b' });
+    expect(url).not.toContain('max=');
+    expect(url).toContain('perfType=correspondence');
+  });
+  it('reads clock times from PGN comments', () => {
+    const g = gameFromPgn('[White "me"]\n[Black "x"]\n[Result "1-0"]\n[TimeControl "180+2"]\n\n1. e4 {[%clk 0:03:01.5]} e5 {[%clk 0:02:59]} 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0', ['me'])!;
+    expect(g.clocks?.slice(0, 3)).toEqual([181.5, 179, null]);
+    expect(g).toMatchObject({ base: 180, increment: 2 });
+    expect(g.moves).toHaveLength(7);
   });
 });

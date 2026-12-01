@@ -25,8 +25,17 @@ Node.js 22 or newer:
 
 `npm test` runs unit tests, `npm run smoke` checks the engines and comments, `npm run build` writes the static site to `dist/`.
 
-## Build my coach
-On the Games tab: finds your level, builds White and Black openings, then analyses your games newest first using up to four engines. Play and Openings work while analysis runs. You can pause and resume. The level is a heuristic: a move-matching estimate kept between 100 below and 400 above your typical rating.
+## What it does
+- **Import** from Chess.com or Lichess by username (or PGN files). Filter by game type, and by the rating you had at the time (for example only games played at 1500-1600). Lichess games stream in, so long histories can be filtered.
+- **Analysis tab:** where you stand (site rating, Lichess percentile when available, the level your moves match overall and per phase), score, accuracy (Lichess formula, simple mean), blunders per game, conversion of winning positions, saves from bad ones, rating and accuracy over time, accuracy by phase, when mistakes happen, results by colour, game type and opponent strength, accuracy with a low clock, mistake causes, openings and highlights.
+- **Drill my puzzles:** positions from your own mistakes, avoidable and repeated ones first, filterable by theme, played out for up to three moves against Stockfish, with tips per theme.
+- **Drill my openings:** the openings you play, each drilled as the lines most often played against you at your level (Maia-3 predictions, since the Lichess opening database now needs a login) and then a few lines of best play from Stockfish.
+- **Human or computer moves:** in human mode any sound move counts and the taught move is the one stronger humans choose; in computer mode only Stockfish's top moves count.
+- **Play** a human-like opponent at your level that leans toward your openings and weak spots, with comments on your moves.
+
+## Engines
+- Interactive features (Play, puzzles, opening lines) use full Stockfish 19 (99 MB, large NNUE network) and the largest Maia-3 model the device can run: 79M with WebGPU, else 23M, downloaded once from Hugging Face into browser storage. Phones and failures fall back to Stockfish lite and Maia-3 5M. Choose in Settings.
+- Bulk analysis of many games uses Stockfish lite on several workers (one per core, up to six) plus Maia-3 5M, with a shared position cache and batched model calls. The opening map builds alongside it.
 
 ## Test the coach's comments
 Export your games as a PGN file, then run:

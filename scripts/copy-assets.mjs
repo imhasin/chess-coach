@@ -2,7 +2,7 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 mkdirSync('public/engine', { recursive: true });
 mkdirSync('public/models', { recursive: true });
-for (const f of ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm']) copyFileSync(`node_modules/stockfish/bin/${f}`, `public/engine/${f}`);
+for (const f of ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm', 'stockfish-19-single.js', 'stockfish-19-single.wasm']) copyFileSync(`node_modules/stockfish/bin/${f}`, `public/engine/${f}`);
 // The hosting accepts neither .onnx files nor very large ones, so the model is stored as base64 text in parts.
 const model = readFileSync('node_modules/maia3-js/models/maia3_5m.onnx');
 const half = Math.ceil(model.length / 6) * 3;

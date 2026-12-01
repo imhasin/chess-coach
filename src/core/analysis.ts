@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { applyUci } from './chess';
+import { applyUci, phaseOf } from './chess';
 import { assessMove, winChance, POLICY } from './verdict';
 import type { Engine, HumanModel, MoveAssessment } from './types';
 import type { Game } from './games';
@@ -11,9 +11,25 @@ export interface Mistake extends MoveAssessment {
   playedAt: number;
 }
 
-export interface GameReport { gameId: string; playedAt: number; mistakes: Mistake[]; movesChecked: number }
+export const REPORT_VERSION = 2;
 
-export interface AnalyseOptions { level: number; fastDepth?: number; deepDepth?: number; onProgress?: (done: number, total: number) => void }
+export interface GameReport {
+  gameId: string; playedAt: number; mistakes: Mistake[]; movesChecked: number;
+  /** REPORT_VERSION when the per-move data below is present */
+  v?: number;
+  /** White's winning chances (0-100) before each ply, plus the final position */
+  evals?: number[];
+  /** your moves: ply index, winning chances lost (rounded), and phase (o, m or e) */
+  myPlies?: number[];
+  losses?: number[];
+  phases?: string;
+}
+
+export interface AnalyseOptions {
+  level: number; fastDepth?: number; deepDepth?: number; onProgress?: (done: number, total: number) => void;
+  /** a stronger engine for the deep check of suspected mistakes (defaults to the screening engine) */
+  deep?: Engine;
+}
 
 /** Fast pass over every position, then a deep look only where winning chances dropped. */
 export async function analyseGame(engine: Engine, human: HumanModel, game: Game, o: AnalyseOptions): Promise<GameReport> {
@@ -36,17 +52,21 @@ export async function analyseGame(engine: Engine, human: HumanModel, game: Game,
     o.onProgress?.(i + 1, fens.length);
   }
   const mistakes: Mistake[] = [];
+  const myPlies: number[] = [], losses: number[] = [];
+  let phases = '';
   let checked = 0;
   for (let i = 0; i < plies.length; i++) {
     if ((i % 2 === 0) !== (game.color === 'w')) continue;
     checked++;
     const drop = wins[i] - (100 - wins[i + 1]);
+    myPlies.push(i); losses.push(Math.max(0, Math.round(drop))); phases += phaseOf(plies[i].fen)[0];
     if (drop < POLICY.mistakeLoss - 2) continue;
-    const a = await assessMove(engine, human, plies[i].fen, plies[i].uci, {
+    const a = await assessMove(o.deep ?? engine, human, plies[i].fen, plies[i].uci, {
       level: o.level, depth: o.deepDepth ?? 14, priorSan: plies.slice(0, i).map((p) => p.san),
     });
     // The deeper search has the final word.
     if (a.loss >= POLICY.mistakeLoss) mistakes.push({ ...a, id: `${game.id}:${i}`, gameId: game.id, ply: i, playedAt: game.playedAt });
   }
-  return { gameId: game.id, playedAt: game.playedAt, mistakes, movesChecked: checked };
+  const evals = wins.map((w, i) => Math.round(i % 2 === 0 ? w : 100 - w));
+  return { gameId: game.id, playedAt: game.playedAt, mistakes, movesChecked: checked, v: REPORT_VERSION, evals, myPlies, losses, phases };
 }

@@ -1,53 +1,55 @@
 import { useEffect, useState } from 'react';
-import { weaknesses, focusTheme, fitLevel, allMistakes, MIN_GAMES_FOR_WEAKNESS } from '../../core/playerModel';
+import { weaknesses, focusTheme, fitLevel, allMistakes } from '../../core/playerModel';
+import { analysed, overview } from '../../core/stats';
+import { puzzleList } from '../../core/train';
+import { useNav } from '../main';
 import { dueDrills } from '../../core/drills';
-import { human, playEngine } from '../engines';
+import { human, playEngine, bestHuman, strongInfo, chosenHumanVariant, wantsFullEngine, type EngineChoice, type HumanChoice } from '../engines';
 import { START_FEN } from '../../core/chess';
 import { claudeStatus, askAI, aiSource, deviceStatus, startDevice, hosted, type DeviceState } from '../coach';
 import { useStore } from '../store';
 import { allDrills } from './Drills';
 
-export function Today({ go }: { go: (tab: string) => void }) {
+export function Today() {
   const { data } = useStore();
+  const { go } = useNav();
+  const real = data.games.filter((g) => g.source !== 'coach');
+  const list = analysed(real, data.reports);
+  const o = overview(list);
   const due = dueDrills(allDrills(data), data.schedule).length;
   const focus = focusTheme(weaknesses(data.reports));
-  const next = !data.games.length ? { tab: 'Games', label: 'Import your games' }
-    : !data.reports.length ? { tab: 'Games', label: 'Analyse your games' }
-    : due ? { tab: 'Drills', label: `Review ${due} drills` } : { tab: 'Play', label: 'Play your coach' };
+  const puzzles = puzzleList(allMistakes(data.reports)).filter((i) => !data.schedule[i.id]).length;
+  if (!real.length) {
+    return (
+      <section className="hero">
+        <h1>Learn from the games you already played.</h1>
+        <p className="lede">Import your Chess.com or Lichess games. The coach measures your level, finds the mistakes you repeat, and turns them into puzzles and opening drills. Free, and it all runs in your browser.</p>
+        <button className="primary big" onClick={() => go('Games')}>Import my games</button>
+        <ol className="how">
+          <li><strong>Import.</strong> Enter your username. Filter by game type or by the rating you had at the time.</li>
+          <li><strong>Understand.</strong> See where you stand, your accuracy by phase, and when your mistakes happen.</li>
+          <li><strong>Train.</strong> Solve puzzles from your own mistakes and drill the openings you actually face.</li>
+        </ol>
+      </section>
+    );
+  }
   return (
-    <div className="card narrow">
-      <h2>Your next 20 minutes</h2>
-      {focus ? <p>Focus theme: <strong>{focus.label}</strong> ({focus.count} times in {focus.games} games).</p> : <p>No focus theme yet. One appears after the same problem shows up in {MIN_GAMES_FOR_WEAKNESS} games.</p>}
-      <p>{due} drill{due === 1 ? '' : 's'} ready.</p>
-      <button className="primary" onClick={() => go(next.tab)}>{next.label}</button>
-      {next.tab !== 'Play' && <button onClick={() => go('Play')}>Just play</button>}
-    </div>
-  );
-}
-
-export function Progress() {
-  const { data } = useStore();
-  const list = weaknesses(data.reports);
-  const ordered = [...data.reports].sort((a, b) => a.playedAt - b.playedAt);
-  const rate = (rs: typeof ordered) => {
-    const moves = rs.reduce((s, r) => s + r.movesChecked, 0);
-    return moves ? ((rs.reduce((s, r) => s + r.mistakes.length, 0) / moves) * 40).toFixed(1) : '–';
-  };
-  const half = Math.floor(ordered.length / 2);
-  return (
-    <>
-      <div className="card">
-        <h2>Progress</h2>
-        <p>{data.reports.length} games analysed, {allMistakes(data.reports).length} mistakes found.</p>
-        {ordered.length >= 4 && <p>Mistakes per 40 of your moves: <strong>{rate(ordered.slice(0, half))}</strong> in the older half, <strong>{rate(ordered.slice(half))}</strong> in the newer half. Small samples swing a lot.</p>}
+    <section className="home">
+      <h1>Today</h1>
+      <div className="tiles">
+        <div className="tile"><span className="tile-label">Coaching level</span><span className="tile-value">{data.settings.level}</span><span className="tile-note">Change it in Settings</span></div>
+        <div className="tile"><span className="tile-label">Games analysed</span><span className="tile-value">{list.length}</span><span className="tile-note">of {real.length} imported</span></div>
+        <div className="tile"><span className="tile-label">Average accuracy</span><span className="tile-value">{Number.isNaN(o.accuracy) ? '–' : Math.round(o.accuracy)}</span></div>
+        <div className="tile"><span className="tile-label">Focus theme</span><span className="tile-value small">{focus ? focus.label : 'None yet'}</span>{focus && <span className="tile-note">{focus.count} times in {focus.games} games</span>}</div>
       </div>
-      <div className="card">
-        <h2>Repeat mistakes</h2>
-        {list.length ? <table><thead><tr><th>Pattern</th><th>Times</th><th>Games</th><th>Usually avoidable at your level</th></tr></thead>
-          <tbody>{list.map((w) => <tr key={w.concept}><td>{w.label}</td><td>{w.count}</td><td>{w.games}</td><td>{w.findable}</td></tr>)}</tbody></table>
-          : <p className="muted">Nothing has repeated in {MIN_GAMES_FOR_WEAKNESS} different games yet.</p>}
+      <div className="actions">
+        <button className="action" onClick={() => go('Drills', 'puzzles')}><strong>Drill my puzzles</strong><span>{puzzles} new positions from your mistakes</span></button>
+        <button className="action" onClick={() => go('Drills', 'openings')}><strong>Drill my openings</strong><span>The lines you face most, then engine lines</span></button>
+        <button className="action" onClick={() => go('Drills', 'review')}><strong>Due reviews</strong><span>{due} ready</span></button>
+        <button className="action" onClick={() => go('Analysis')}><strong>See my analysis</strong><span>Level, accuracy, trends and openings</span></button>
+        <button className="action" onClick={() => go('Play')}><strong>Play the coach</strong><span>A human-like opponent at your level</span></button>
       </div>
-    </>
+    </section>
   );
 }
 
@@ -87,8 +89,9 @@ export function Settings() {
       } catch (e) { out.push(`${name}: FAILED (${(e as Error)?.message ?? e})`); }
       setChecks([...out]);
     };
-    await run('Stockfish', async () => `best first move ${(await playEngine().analyse(START_FEN, { depth: 8 }))[0].move}`);
-    await run('Maia-3', async () => `${(await (await human()).predict(START_FEN, 1200)).size} moves scored`);
+    await run('Stockfish (strongest)', async () => `best first move ${(await playEngine().analyse(START_FEN, { depth: 12 }))[0].move}; ${strongInfo.engine ?? ''}`);
+    await run('Maia-3 (strongest)', async () => `${(await (await bestHuman()).predict(START_FEN, 1500)).size} moves scored; ${strongInfo.human ?? ''}`);
+    await run('Maia-3 5M (bulk analysis)', async () => `${(await (await human()).predict(START_FEN, 1200)).size} moves scored`);
     const source = await aiSource();
     const label = source === 'claude' ? 'Claude' : 'On-device AI';
     if (source) await run(label, async () => (await askAI('move', { your_move: 'e4', verdict: 'Fine', facts: [], reply_line: [], better: [], max_words: 20 })).text.slice(0, 80));
@@ -115,6 +118,15 @@ export function Settings() {
       <label><input type="checkbox" checked={data.settings.autoLevel !== false} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, autoLevel: v } })); }} /> Set my level automatically when I import games</label>
       <button onClick={fit}>Estimate from my games</button>
       <p role="status">{message}</p>
+      <h3>Engines</h3>
+      <p className="muted">The strongest settings download about 100 MB (Stockfish) and up to 310 MB (Maia-3 79M) once, then load from browser storage. Bulk analysis of many games always uses the fast built-in engines so imports stay quick.</p>
+      <label>Stockfish <select value={data.settings.engine ?? 'auto'} onChange={(e) => update((d) => ({ settings: { ...d.settings, engine: e.target.value as EngineChoice } }))}>
+        <option value="auto">Automatic (full on computers, lite on phones)</option><option value="full">Full Stockfish 19, strongest (99 MB)</option><option value="lite">Stockfish 19 lite, fast (2 MB)</option>
+      </select></label>
+      <label>Human-move model <select value={data.settings.human ?? 'auto'} onChange={(e) => update((d) => ({ settings: { ...d.settings, human: e.target.value as HumanChoice } }))}>
+        <option value="auto">Automatic (largest this device can run)</option><option value="79m">Maia-3 79M, most accurate (310 MB, needs a GPU to be quick)</option><option value="23m">Maia-3 23M (90 MB)</option><option value="5m">Maia-3 5M, fastest (built in)</option>
+      </select></label>
+      <EngineNow />
       <h3>Comment wording</h3>
       <p>The moves, threats and better moves always come from the engines. AI only rewords them, and a reply that mentions anything not in the analysis is thrown away.</p>
       {!status?.claude && <div data-testid="device">
@@ -140,4 +152,10 @@ export function Settings() {
       {confirming ? <div className="row"><span>Delete all games and progress? This cannot be undone.</span><button onClick={() => { wipe(); setConfirming(false); }}>Yes, delete</button><button onClick={() => setConfirming(false)}>Cancel</button></div> : <button onClick={() => setConfirming(true)}>Delete all data</button>}
     </div>
   );
+}
+
+function EngineNow() {
+  const [variant, setVariant] = useState<string>();
+  useEffect(() => { chosenHumanVariant().then(setVariant); }, []);
+  return <p className="muted">On this device: {strongInfo.engine ?? (wantsFullEngine() ? 'full Stockfish (loads when first needed)' : 'Stockfish lite')}; {strongInfo.human ?? (variant ? `Maia-3 ${variant.toUpperCase()} (loads when first needed)` : '…')}.</p>;
 }

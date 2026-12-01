@@ -9,7 +9,7 @@ import { weaknesses, historyNote, focusTheme } from '../../core/playerModel';
 import { CONCEPT_LABELS, type Color, type MoveAssessment } from '../../core/types';
 import type { Mistake } from '../../core/analysis';
 import { Board } from '../Board';
-import { playEngine, human } from '../engines';
+import { playEngine, bestHuman as human, preloadStrongEngine } from '../engines';
 import { comment, askAI, aiSource, startDevice, type Comment } from '../coach';
 import { useStore } from '../store';
 import { cardAt, openingSummary } from '../../core/pipeline';
@@ -51,6 +51,7 @@ export function Play() {
 
   function start() {
     if (data.settings.useClaude) startDevice().catch(() => {});
+    preloadStrongEngine(); human().catch(() => {});
     generation.current++;
     gameId.current = `coach-${Date.now()}`;
     setMoves([]); setLog([]); setHeld(null); setResigned(false); setSummary(''); setError(''); setBusy(''); setStarted(true);
@@ -174,7 +175,7 @@ export function Play() {
         <label>Mode <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}><option value="teach">Teach</option><option value="spar">Spar</option><option value="exam">Exam</option></select></label>
         <p className="muted">{MODE_HELP[mode]}</p>
         <label>You play <select value={side} onChange={(e) => setSide(e.target.value as Color)}><option value="w">White</option><option value="b">Black</option></select></label>
-        <label>Opponent <select value={opponent} onChange={(e) => setOpponent(e.target.value as 'human' | 'engine')}><option value="human">Human-like, around {level}</option><option value="engine">Full-strength engine (lite build)</option></select></label>
+        <label>Opponent <select value={opponent} onChange={(e) => setOpponent(e.target.value as 'human' | 'engine')}><option value="human">Human-like, around {level}</option><option value="engine">Stockfish at full strength</option></select></label>
         <p className="muted">{weak.length ? 'The human-like opponent leans toward your openings and weak spots. The theme stays hidden until the game ends.' : 'Import and analyse games to have the opponent target your weak spots.'}</p>
         <button className="primary" onClick={start}>Start game</button>
       </div>
@@ -191,7 +192,7 @@ export function Play() {
   };
   const entryView = (e: Entry) => (
     <div className={`entry ${e.a.verdict}`}>
-      <div className="tag">{VERDICT_TITLE[e.a.verdict]} · {Math.floor(e.ply / 2) + 1}{e.ply % 2 ? '…' : '.'} {e.a.moveSan}</div>
+      <div className="tag">{VERDICT_TITLE[e.a.verdict]}: {Math.floor(e.ply / 2) + 1}{e.ply % 2 ? '…' : '.'} {e.a.moveSan}</div>
       <p>{e.c.text}</p>
       {e.plan && <p className="muted">Your opening plan here is {e.plan}.</p>}
       <details><summary>Why?</summary>
@@ -199,7 +200,7 @@ export function Play() {
         {e.a.refutationSan.length > 0 && <p>Engine reply line: {e.a.refutationSan.join(' ')}</p>}
         <p className="muted">Winning chances lost: {e.a.loss.toFixed(0)} points. Chance a {Math.round(e.a.level)} player picks a sound move: {Math.round(e.a.pLevel * 100)}%.</p>
       </details>
-      <div className="meta">{e.c.source === 'claude' ? 'Worded by Claude' : e.c.source === 'device' ? 'Worded by on-device AI' : 'Built-in comment'}{e.c.note ? ` · ${e.c.note}` : ''}
+      <div className="meta">{e.c.source === 'claude' ? 'Worded by Claude' : e.c.source === 'device' ? 'Worded by on-device AI' : 'Built-in comment'}{e.c.note ? `. ${e.c.note}` : ''}
         <button className="link" disabled={e.disagreed} onClick={() => disagree(e)}>{e.disagreed ? 'Saved' : 'I disagree'}</button></div>
     </div>
   );
