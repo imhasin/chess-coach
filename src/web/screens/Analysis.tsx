@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { analysed, overview, phaseStats, errorTiming, conversion, timePressure, vsOpponents, byKey, ratingHistory, accuracyHistory, highlights, causes, gameAccuracy } from '../../core/stats';
 import { CONCEPT_LABELS } from '../../core/types';
+import { safeGameUrl } from '../../core/games';
 import { useStore } from '../store';
 import { useNav } from '../main';
 import { ChartFrame, LineChart, Bars, Columns, ResultBar, Ladder, SERIES, type LadderMark } from '../charts';
@@ -149,7 +150,7 @@ export function Analysis() {
       <section>
         <h2>Highlights</h2>
         <ul className="highlights">
-          {hl.bestWin && <li><span>Best win</span><strong>{hl.bestWin.opponent} ({hl.bestWin.opponentRating})</strong><small>{new Date(hl.bestWin.playedAt).toLocaleDateString()}{hl.bestWin.url && <>, <a href={hl.bestWin.url} target="_blank" rel="noreferrer">view game</a></>}</small></li>}
+          {hl.bestWin && <li><span>Best win</span><strong>{hl.bestWin.opponent} ({hl.bestWin.opponentRating})</strong><small>{new Date(hl.bestWin.playedAt).toLocaleDateString()}{safeGameUrl(hl.bestWin.url) && <>, <a href={safeGameUrl(hl.bestWin.url)} target="_blank" rel="noreferrer">view game</a></>}</small></li>}
           {hl.peakRating && <li><span>Peak rating in these games</span><strong>{hl.peakRating.myRating}</strong><small>{SPEED_NAME[hl.peakRating.timeClass] ?? hl.peakRating.timeClass}, {new Date(hl.peakRating.playedAt).toLocaleDateString()}</small></li>}
           {hl.bestOpening && <li><span>Best opening</span><strong>{hl.bestOpening.key}</strong><small>{hl.bestOpening.score}% from {hl.bestOpening.games} games</small></li>}
           {hl.worstOpening && <li><span>Toughest opening</span><strong>{hl.worstOpening.key}</strong><small>{hl.worstOpening.score}% from {hl.worstOpening.games} games</small></li>}

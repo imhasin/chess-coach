@@ -5,6 +5,7 @@ import { winChance, POLICY } from '../core/verdict';
 import type { Color } from '../core/types';
 import { Board } from './Board';
 import { playEngine } from './engines';
+import { Waiting } from './Waiting';
 
 /** One position with a hidden answer. Any sound move is accepted for mistake drills. */
 export function Puzzle({ fen, answers, title, context, strict, onDone }: { fen: string; answers: string[]; title: string; context: string; strict: boolean; onDone: (outcome: 'again' | 'hard' | 'good') => void }) {
@@ -41,6 +42,7 @@ export function Puzzle({ fen, answers, title, context, strict, onDone }: { fen: 
         <p>{context}</p>
         <p><strong>{turn === 'w' ? 'White' : 'Black'} to move.</strong></p>
         <p role="status">{message}</p>
+        {state === 'checking' && <Waiting estimateMs={1500} />}
         {state === 'revealed' && <p>The answer was <strong>{answer}</strong>.</p>}
         {!done && <button onClick={() => { setState('revealed'); setShown(fen); setMessage(''); }}>Show answer</button>}
         {done && <button className="primary" onClick={() => onDone(state === 'revealed' ? 'again' : tries ? 'hard' : 'good')}>Next</button>}

@@ -6,7 +6,8 @@ import { Games } from './screens/Games';
 import { Drills } from './screens/Drills';
 import { Analysis } from './screens/Analysis';
 import { Today, Settings } from './screens/Other';
-import { configureEngines, onEngineStatus, strongInfo } from './engines';
+import { configureEngines, onEngineStatus, strongInfo, warmUp } from './engines';
+import { Waiting } from './Waiting';
 import './style.css';
 
 const TABS = ['Home', 'Games', 'Analysis', 'Drills', 'Play', 'Settings'] as const;
@@ -19,7 +20,7 @@ export const useNav = () => useContext(NavCtx);
 function EngineStatus() {
   const [, setTick] = useState(0);
   useEffect(() => onEngineStatus(() => setTick((t) => t + 1)), []);
-  return strongInfo.progress ? <div className="engine-status" role="status">{strongInfo.progress}</div> : null;
+  return strongInfo.progress ? <div className="engine-status" aria-live="polite"><Waiting label={strongInfo.progress} value={strongInfo.fraction} max={strongInfo.fraction === undefined ? undefined : 1} /></div> : null;
 }
 
 function App() {
@@ -28,6 +29,8 @@ function App() {
   const [visited, setVisited] = useState(new Set<Tab>(['Home']));
   const { data, saveError } = useStore();
   useEffect(() => { configureEngines({ engine: data.settings.engine, human: data.settings.human }); }, [data.settings.engine, data.settings.human]);
+  // Start loading engines in the background as soon as the page is up.
+  useEffect(() => { warmUp({ strongest: data.settings.preload !== false }); }, []);
   const go = (t: Tab, s?: string) => { setTab(t); setSub(s); setVisited((v) => new Set(v).add(t)); window.scrollTo({ top: 0 }); };
   // Play and Games stay mounted so a game or a long import survives tab changes.
   const keep = (name: Tab, el: JSX.Element) => visited.has(name) && <div hidden={tab !== name}>{el}</div>;

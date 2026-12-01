@@ -282,3 +282,14 @@ describe('import filters and clocks', () => {
     expect(g.moves).toHaveLength(7);
   });
 });
+
+import { safeGameUrl } from '../src/core/games';
+describe('game links', () => {
+  it('keeps only https links to Chess.com and Lichess', () => {
+    expect(safeGameUrl('https://www.chess.com/game/live/1')).toBe('https://www.chess.com/game/live/1');
+    expect(safeGameUrl('https://lichess.org/abc')).toBe('https://lichess.org/abc');
+    expect(safeGameUrl('javascript:alert(1)')).toBeUndefined();
+    expect(safeGameUrl('https://evil.example/lichess.org')).toBeUndefined();
+    expect(safeGameUrl('http://lichess.org/abc')).toBeUndefined();
+  });
+});

@@ -1,4 +1,3 @@
-import { Maia3 } from 'maia3-js/web';
 import { UciEngine } from '../core/uciEngine';
 import type { HumanModel } from '../core/types';
 
@@ -23,7 +22,7 @@ export function configureEngines(s: Partial<EngineSettings>) {
 }
 
 /** What is loaded right now, for the status line. */
-export const strongInfo: { engine?: string; human?: string; progress?: string } = {};
+export const strongInfo: { engine?: string; human?: string; progress?: string; fraction?: number } = {};
 const listeners = new Set<() => void>();
 export const onEngineStatus = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
 const notify = () => listeners.forEach((cb) => cb());
@@ -49,7 +48,7 @@ async function fullWasmUrl(onProgress: (fraction: number) => void): Promise<stri
   const cache = typeof caches !== 'undefined' ? await caches.open(CACHE).catch(() => undefined) : undefined;
   let response = await cache?.match(url);
   if (!response) {
-    const r = await fetch(url);
+    const r = await fetch(url, { priority: 'low' } as RequestInit);
     if (!r.ok || !r.body) throw new Error(`engine download failed (HTTP ${r.status})`);
     const total = Number(r.headers.get('content-length')) || 99_169_054;
     const reader = r.body.getReader();
@@ -77,9 +76,9 @@ export function playEngine(): UciEngine {
 async function loadStrong(): Promise<UciEngine> {
   if (!wantsFullEngine()) { strongInfo.engine = 'Stockfish 19 lite'; notify(); return (lite ??= liteWorker()); }
   try {
-    strongInfo.progress = 'Downloading full Stockfish (99 MB, once)…'; notify();
-    const wasm = await fullWasmUrl((f) => { strongInfo.progress = `Downloading full Stockfish: ${Math.round(f * 100)}%`; notify(); });
-    strongInfo.progress = 'Starting full Stockfish…'; notify();
+    strongInfo.progress = 'Downloading full Stockfish (99 MB, once)…'; strongInfo.fraction = 0; notify();
+    const wasm = await fullWasmUrl((f) => { strongInfo.progress = `Downloading full Stockfish: ${Math.round(f * 100)}%`; strongInfo.fraction = f; notify(); });
+    strongInfo.progress = 'Starting full Stockfish…'; strongInfo.fraction = undefined; notify();
     const e = worker(`${FULL}.js#${encodeURIComponent(wasm)}`, 'full', { Hash: 64 }, 180000);
     await e.analyse('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', { depth: 1 });
     strongInfo.engine = 'Stockfish 19 (full NNUE)'; strongInfo.progress = undefined; notify();
@@ -104,50 +103,52 @@ let side: UciEngine | undefined;
 /** One extra lite worker, so the opening map builds while games are analysed. */
 export const sideEngine = () => (side ??= liteWorker());
 
-// ---------- Maia-3 ----------
+// ---------- Maia-3 (runs in its own worker) ----------
 
-async function bundledModelBytes(): Promise<Uint8Array> {
-  const parts = await Promise.all([1, 2].map(async (n) => {
-    const r = await fetch(`models/maia3_5m.part${n}.b64.txt`);
-    if (!r.ok) throw new Error(`Could not download the human model (HTTP ${r.status})`);
-    const text = atob((await r.text()).trim());
-    const out = new Uint8Array(text.length);
-    for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
-    return out;
-  }));
-  const bytes = new Uint8Array(parts[0].length + parts[1].length);
-  bytes.set(parts[0]); bytes.set(parts[1], parts[0].length);
-  return bytes;
-}
+interface WorkerModel extends HumanModel { ready: Promise<void>; info: { gpu?: boolean } }
 
-/**
- * Batches calls made in the same tick into one model run, using microtasks
- * rather than timers: browsers slow timers to a crawl in background tabs,
- * which would stall a long import the moment you switch tabs.
- */
-function wrap(maia: Maia3): HumanModel {
+/** A Maia-3 model hosted in a worker. Calls made in the same tick go over as one batch. */
+function workerHuman(variant: '5m' | '23m' | '79m', onProgress?: (fraction: number) => void): WorkerModel {
+  const w = new Worker(new URL('./maia.worker.ts', import.meta.url), { type: 'module', name: `maia-${variant}` });
   const cache = new Map<string, Map<string, number>>();
-  let pending: { fen: string; elo: number; resolve: (m: Map<string, number>) => void; reject: (e: unknown) => void }[] = [];
+  const waiting = new Map<number, { resolve: (m: Map<string, number>[]) => void; reject: (e: Error) => void }>();
+  let nextId = 1;
+  let pending: { fen: string; elo: number; key: string; resolve: (m: Map<string, number>) => void; reject: (e: unknown) => void }[] = [];
   let scheduled = false;
-  let running: Promise<void> = Promise.resolve();
+  const info: { gpu?: boolean } = {};
+  let settle!: { ok: () => void; fail: (e: Error) => void };
+  const ready = new Promise<void>((ok, fail) => { settle = { ok, fail }; });
+  w.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === 'progress') onProgress?.(m.total ? m.loaded / m.total : 0);
+    else if (m.type === 'device') info.gpu = m.gpu;
+    else if (m.type === 'loaded') settle.ok();
+    else if (m.type === 'failed') settle.fail(new Error(m.message));
+    else if (m.type === 'result') {
+      const job = waiting.get(m.id); waiting.delete(m.id);
+      if (m.error) job?.reject(new Error(m.error)); else job?.resolve(m.moves);
+    }
+  };
+  w.onerror = (e) => settle.fail(new Error(e.message || 'the model worker failed to start'));
+  w.postMessage({ type: 'load', variant, base: location.href });
   const flush = () => {
     scheduled = false;
     const batch = pending; pending = [];
-    // One run at a time: the runtime does not allow overlapping runs on a session.
-    running = running.then(async () => {
-      try {
-        const results = await maia.predictBatch(batch.map((b) => ({ fen: b.fen, selfElo: b.elo })), { topK: 0, maxBatchSize: 64 });
-        results.forEach((r, i) => batch[i].resolve(r.moves));
-      } catch (e) { batch.forEach((b) => b.reject(e)); }
+    const id = nextId++;
+    waiting.set(id, {
+      resolve: (moves) => batch.forEach((b, i) => { cache.set(b.key, moves[i]); if (cache.size > 8000) cache.delete(cache.keys().next().value!); b.resolve(moves[i]); }),
+      reject: (err) => batch.forEach((b) => b.reject(err)),
     });
+    ready.then(() => w.postMessage({ type: 'predict', id, items: batch.map((b) => ({ fen: b.fen, elo: b.elo })) }), (err) => waiting.get(id)?.reject(err));
   };
   return {
+    ready, info,
     predict(fen: string, elo: number) {
       const key = `${fen}|${elo}`;
       const hit = cache.get(key);
       if (hit) return Promise.resolve(hit);
-      return new Promise<Map<string, number>>((resolve, reject) => {
-        pending.push({ fen, elo, resolve: (m) => { cache.set(key, m); if (cache.size > 5000) cache.delete(cache.keys().next().value!); resolve(m); }, reject });
+      return new Promise((resolve, reject) => {
+        pending.push({ fen, elo, key, resolve, reject });
         if (!scheduled) { scheduled = true; queueMicrotask(flush); }
       });
     },
@@ -157,11 +158,7 @@ function wrap(maia: Maia3): HumanModel {
 let fast: Promise<HumanModel> | undefined;
 /** Maia-3 5M, bundled with the site. Fast enough for bulk work. */
 export function human(): Promise<HumanModel> {
-  return (fast ??= (async () => {
-    const maia = new Maia3({ variant: '5m', modelBytes: await bundledModelBytes(), executionProviders: ['wasm'] });
-    await maia.load();
-    return wrap(maia);
-  })().catch((e) => { fast = undefined; throw e; }));
+  return (fast ??= (async () => { const m = workerHuman('5m'); await m.ready; return m; })().catch((e) => { fast = undefined; throw e; }));
 }
 
 async function hasGpu() {
@@ -180,21 +177,41 @@ export function bestHuman(): Promise<HumanModel> {
     const variant = await chosenHumanVariant();
     if (variant === '5m') { strongInfo.human = 'Maia-3 5M'; notify(); return human(); }
     try {
-      const gpu = await hasGpu();
-      strongInfo.progress = `Downloading Maia-3 ${variant.toUpperCase()} (once)…`; notify();
-      const maia = new Maia3({
-        variant, executionProviders: gpu ? ['webgpu', 'wasm'] : ['wasm'],
-        onProgress: (loaded: number, total: number) => { strongInfo.progress = `Downloading Maia-3 ${variant.toUpperCase()}: ${total ? Math.round((100 * loaded) / total) : '…'}%`; notify(); },
-      });
-      await maia.load();
-      const model = wrap(maia);
-      await model.predict('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', 1500);
-      strongInfo.human = `Maia-3 ${variant.toUpperCase()}${gpu ? ' (GPU)' : ''}`; strongInfo.progress = undefined; notify();
-      return model;
+      const name = `Maia-3 ${variant.toUpperCase()}`;
+      const m = workerHuman(variant, (f) => { strongInfo.progress = `Downloading ${name}: ${Math.round(f * 100)}%`; strongInfo.fraction = f; notify(); });
+      await m.ready;
+      await m.predict('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', 1500);
+      strongInfo.human = `${name}${m.info.gpu ? ' (GPU)' : ''}`; strongInfo.progress = undefined; notify();
+      return m;
     } catch (err) {
       console.warn('Large Maia-3 unavailable, using 5M', err);
       strongInfo.human = 'Maia-3 5M (larger model failed to load)'; strongInfo.progress = undefined; notify();
       return human();
     }
   })());
+}
+
+// ---------- Getting ready in the background ----------
+
+/** True when downloading a few hundred MB unasked would be unkind: data saver, mobile data or a slow link. */
+function constrainedNetwork() {
+  const c = (navigator as any).connection;
+  return !!c && (c.saveData || c.type === 'cellular' || /(^|-)2g|3g/.test(c.effectiveType ?? ''));
+}
+
+/**
+ * Called once the page has painted. Fast engines start straight away (they are
+ * needed for any import). The strongest ones follow on computers with a normal
+ * connection, unless turned off in Settings. All loading happens in workers.
+ */
+export function warmUp(o: { strongest: boolean }) {
+  const idle = (fn: () => void) => ((window as any).requestIdleCallback ? (window as any).requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 300));
+  idle(() => {
+    analysisPool();
+    human().catch(() => {});
+    if (o.strongest && !isPhone() && !constrainedNetwork()) {
+      // One after the other, so the two big downloads do not compete.
+      preloadStrongEngine().then(() => bestHuman()).catch(() => {});
+    }
+  });
 }

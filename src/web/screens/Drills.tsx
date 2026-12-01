@@ -8,6 +8,7 @@ import { useNav } from '../main';
 import { Puzzle } from '../Puzzle';
 import { PuzzleTrainer, LineTrainer } from '../Trainers';
 import { playEngine, bestHuman } from '../engines';
+import { Waiting } from '../Waiting';
 
 export const allDrills = (d: Data): Drill[] => [...allMistakes(d.reports).map(mistakeDrill), ...d.repertoire.map(openingDrill)];
 const MODE_HELP: Record<DrillMode, string> = {
@@ -108,6 +109,7 @@ function Openings({ mode }: { mode: DrillMode }) {
   const groups = useMemo(() => openingGroups(data.games), [data.games]);
   const [building, setBuilding] = useState<string>();
   const [progress, setProgress] = useState('');
+  const [built, setBuilt] = useState<{ d: number; t: number }>();
   const [session, setSession] = useState<{ group: OpeningGroup; lines: OpeningLine[]; i: number } | null>(null);
   const alive = useRef(true);
   const level = data.settings.level;
@@ -116,9 +118,9 @@ function Openings({ mode }: { mode: DrillMode }) {
     const key = lineKey(g, mode, level);
     let lines = data.openingLines?.[key];
     if (!lines?.length) {
-      setBuilding(key); setProgress('Loading the strongest engines…');
+      setBuilding(key); setBuilt(undefined); setProgress('Loading the strongest engines…');
       try {
-        lines = await buildOpeningLines(playEngine(), await bestHuman(), g, { level, mode, onProgress: (d, t) => setProgress(`Building lines: ${Math.min(99, Math.round((100 * d) / t))}%`) });
+        lines = await buildOpeningLines(playEngine(), await bestHuman(), g, { level, mode, onProgress: (d, t) => { setBuilt({ d, t }); setProgress(`Building lines: ${Math.min(99, Math.round((100 * d) / t))}%`); } });
         update((d) => ({ openingLines: { ...(d.openingLines ?? {}), [key]: lines! } }));
       } catch (e) { setProgress(`Could not build lines: ${(e as Error).message}`); setBuilding(undefined); return; }
       setBuilding(undefined);
@@ -153,7 +155,7 @@ function Openings({ mode }: { mode: DrillMode }) {
               <td className="muted">{g.rootSan.map((s, i) => (i % 2 ? s : `${i / 2 + 1}. ${s}`)).join(' ')}</td>
               <td className="num">{g.games}</td>
               <td className="num">{g.score}%</td>
-              <td>{building === key ? <span className="muted">{progress}</span> : <button className="link" disabled={!!building} onClick={() => start(g)}>{data.openingLines?.[key] ? 'Drill' : 'Build and drill'}</button>}</td>
+              <td>{building === key ? <Waiting label={progress} value={built?.d} max={built?.t} estimateMs={built ? undefined : 8000} /> : <button className="link" disabled={!!building} onClick={() => start(g)}>{data.openingLines?.[key] ? 'Drill' : 'Build and drill'}</button>}</td>
             </tr>
           );
         })}</tbody>

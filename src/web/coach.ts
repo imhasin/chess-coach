@@ -81,8 +81,10 @@ export async function askAI(kind: 'move' | 'review', packet: unknown): Promise<{
 }
 
 /** AI wording if it passes the fact check, otherwise the built-in comment. */
-export async function comment(a: MoveAssessment, useClaude: boolean, history?: string, idea?: string): Promise<Comment> {
-  const packet = factPacket(a, history);
+export async function comment(a: MoveAssessment, useClaude: boolean, history?: string, idea?: string, ideaFacts: string[] = []): Promise<Comment> {
+  // Checked facts about the player's idea join the move's facts, so the wording may use them and nothing else.
+  const base = factPacket(a, history);
+  const packet = ideaFacts.length ? { ...base, facts: [...base.facts, ...ideaFacts] } : base;
   const fallback = (note?: string): Comment => ({ text: templateComment(a, history), source: 'built-in', packet, note });
   if (!useClaude || (!deservesComment(a) && !idea)) return fallback();
   try {

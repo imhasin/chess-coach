@@ -88,6 +88,15 @@ export function speedOf(timeControl = ''): string {
   return est < 180 ? 'bullet' : est < 480 ? 'blitz' : est < 1500 ? 'rapid' : 'classical';
 }
 
+/** Only links to the game pages of the two supported sites are kept; anything else (javascript:, other hosts) is dropped. */
+export function safeGameUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && ['www.chess.com', 'chess.com', 'lichess.org'].includes(u.hostname) ? u.href : undefined;
+  } catch { return undefined; }
+}
+
 export function timeControl(tc = ''): { base?: number; increment?: number } {
   const m = tc.match(/^(\d+)(?:\+(\d+))?$/);
   return m ? { base: Number(m[1]), increment: Number(m[2] ?? 0) } : {};
@@ -133,7 +142,7 @@ export function gameFromPgn(pgn: string, names: string[], forcedColor?: Color): 
     opponentRating: Number(white ? h.BlackElo : h.WhiteElo) || undefined,
     opponent: (white ? h.Black : h.White) ?? 'unknown', opening: openingName(h), moves: p.moves,
     ...timeControl(h.TimeControl), clocks: p.clocks.some((c) => c !== null) ? p.clocks : undefined,
-    url: /^https:\/\//.test(h.Link ?? h.Site ?? '') ? (h.Link ?? h.Site) : undefined,
+    url: safeGameUrl(h.Link ?? h.Site),
   };
 }
 
@@ -177,7 +186,7 @@ export function fromChessCom(raw: any, username: string): Game | null {
   if (!g) return null;
   return {
     ...g, id: `chesscom-${raw.uuid ?? raw.url}`, source: 'chesscom', playedAt: (raw.end_time ?? 0) * 1000,
-    timeClass: raw.time_class, myRating: me.rating, opponentRating: them.rating, opponent: them.username, url: raw.url ?? g.url,
+    timeClass: raw.time_class, myRating: me.rating, opponentRating: them.rating, opponent: them.username, url: safeGameUrl(raw.url) ?? g.url,
   };
 }
 
@@ -243,7 +252,7 @@ export function fromLichess(raw: any, username: string): Game | null {
   return {
     ...g, id: `lichess-${raw.id}`, source: 'lichess', playedAt: raw.lastMoveAt ?? raw.createdAt,
     timeClass: LICHESS_SPEED[raw.speed] ?? raw.speed, myRating: me.rating, opponentRating: them.rating, opponent: name(them),
-    url: `https://lichess.org/${raw.id}`,
+    url: safeGameUrl(`https://lichess.org/${encodeURIComponent(String(raw.id))}`),
     ...(raw.clock ? { base: raw.clock.initial, increment: raw.clock.increment } : {}),
   };
 }

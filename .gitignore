@@ -5,3 +5,14 @@ public/engine/
 public/models/
 coach-test.md
 *.pgn
+
+# Never commit secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+*.keystore
+credentials*.json

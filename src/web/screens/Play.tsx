@@ -13,9 +13,14 @@ import { playEngine, bestHuman as human, preloadStrongEngine } from '../engines'
 import { comment, askAI, aiSource, startDevice, type Comment } from '../coach';
 import { useStore } from '../store';
 import { cardAt, openingSummary } from '../../core/pipeline';
+import { suggestIdeas, parseIdea, judgeIdea, type Idea, type IdeaVerdict, type Arrow } from '../../core/idea';
+import { speak, stopSpeaking, canSpeak, canListen, listen } from '../voice';
+import { Waiting } from '../Waiting';
 
 type Mode = 'teach' | 'spar' | 'exam';
-interface Entry { ply: number; a: MoveAssessment; c: Comment; disagreed?: boolean; plan?: string }
+interface Entry { ply: number; a: MoveAssessment; c: Comment; disagreed?: boolean; plan?: string; verdict?: IdeaVerdict }
+const TONE: Record<IdeaVerdict['tone'], string> = { good: 'Your idea works', partly: 'Partly right', flawed: 'The idea has a hole' };
+const toUciArrow = (a: Arrow) => ({ uci: a.from + a.to, brush: a.brush });
 const MODE_HELP: Record<Mode, string> = {
   teach: 'The coach stops you at important mistakes and lets you try again.',
   spar: 'The coach stays quiet until the game ends, then reviews it.',
@@ -33,6 +38,12 @@ export function Play() {
   const [held, setHeld] = useState<Entry | null>(null);
   const [reveal, setReveal] = useState<0 | 1 | 2>(0);
   const [idea, setIdea] = useState('');
+  const [view, setView] = useState<'mine' | 'better'>('mine');
+  const [focusEntry, setFocusEntry] = useState<Entry | null>(null);
+  const [listening, setListening] = useState<(() => void) | null>(null);
+  const [heard, setHeard] = useState('');
+  const voiceOn = !!data.settings.voice && canSpeak();
+  const toggleVoice = () => { if (voiceOn) stopSpeaking(); update((d) => ({ settings: { ...d.settings, voice: !d.settings.voice } })); };
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [resigned, setResigned] = useState(false);
@@ -112,13 +123,36 @@ export function Play() {
   }
   const firstTries = useRef<Entry[]>([]);
 
-  async function discussIdea() {
-    if (!held || !idea.trim()) return;
+  /** Checks the player's idea against the position, then words the checked facts. */
+  async function explainIdea(chosen: Idea) {
+    if (!held) return;
+    listening?.(); setListening(null);
     setBusy('idea');
-    const c = await comment(held.a, data.settings.useClaude, historyNote(data.reports, held.a.findings.map((f) => f.concept)), idea.trim());
-    const entry = { ...held, c };
-    setHeld(entry); setReveal(2); setLog((l) => l.map((e) => (e.ply === entry.ply ? entry : e))); setBusy('');
+    const verdict = judgeIdea(chosen, held.a);
+    const said = chosen.kind === 'other' && !chosen.text ? undefined : (chosen.text ?? chosen.label);
+    const c = await comment(held.a, data.settings.useClaude, historyNote(data.reports, held.a.findings.map((f) => f.concept)), said, verdict.points);
+    // Without AI wording, the checked points themselves are the coach's answer.
+    const text = c.source === 'built-in' ? verdict.points.join(' ') : c.text;
+    const entry = { ...held, c: { ...c, text }, verdict };
+    setHeld(entry); setReveal(2); setView('mine'); setLog((l) => l.map((e) => (e.ply === entry.ply ? entry : e))); setBusy('');
+    if (voiceOn) speak(`${TONE[verdict.tone]}. ${text}`);
   }
+  function toggleListen() {
+    if (listening) { listening(); setListening(null); return; }
+    setHeard('');
+    const stop = listen((t) => { setIdea(t); }, (err) => { setListening(null); if (err) setHeard(err); });
+    setListening(() => stop);
+  }
+  function showOnBoard(e: Entry) {
+    setFocusEntry({ ...e, verdict: e.verdict ?? judgeIdea({ kind: 'other', label: '' }, e.a) }); setView('mine');
+  }
+  // Speak the pause question, and the coach's comment on each move when the voice coach is on.
+  useEffect(() => { if (held && reveal === 0 && voiceOn) speak(`Wait. Why did you play ${held.a.moveSan}?`); }, [held?.ply]);
+  useEffect(() => {
+    const e = log[log.length - 1];
+    if (voiceOn && e && !held && mode === 'teach' && e.a.loss >= 5) speak(e.c.text);
+  }, [log.length]);
+  useEffect(() => { if (voiceOn && summary) speak(summary); }, [summary]);
 
   // When a game ends: analyse anything not yet analysed, then save it.
   const saved = useRef('');
@@ -207,28 +241,59 @@ export function Play() {
 
   return (
     <div className="split">
-      <Board fen={game.fen()} orientation={side} interactive={myTurn && !busy && !held} lastMove={moves[moves.length - 1]} onMove={onMove}
-        arrows={held && reveal === 2 && held.a.betterSan[0] ? [{ uci: toUci(new Chess(held.a.fenBefore).move(held.a.betterSan[0])), brush: 'green' }] : []} />
+      {(() => {
+        const shown = held?.verdict ? held : !held && focusEntry ? focusEntry : null;
+        const better = view === 'better' && shown?.verdict?.betterArrow;
+        const fen = shown ? (better ? shown.a.fenBefore : shown.a.fenAfter) : game.fen();
+        const arrows = shown?.verdict ? (better ? [toUciArrow(shown.verdict.betterArrow!)] : shown.verdict.arrows.map(toUciArrow)) : [];
+        return <Board fen={fen} orientation={side} interactive={!shown && myTurn && !busy && !held} lastMove={shown ? (better ? undefined : shown.a.moveUci) : moves[moves.length - 1]} onMove={onMove} arrows={arrows} />;
+      })()}
       <div className="panel">
         <div className="row">
           <button onClick={() => { generation.current++; firstTries.current = []; setStarted(false); }}>New game</button>
           {!over && <button onClick={() => setResigned(true)} disabled={!moves.length || !!busy || !!held}>Resign</button>}
+          {canSpeak() && <button aria-pressed={voiceOn} className={voiceOn ? 'toggle on' : 'toggle'} onClick={toggleVoice}>{voiceOn ? 'Voice coach on' : 'Voice coach off'}</button>}
         </div>
         {mode === 'teach' && focus && !over && <p className="muted">Focus theme: {focus.label}</p>}
         <p role="status" data-testid="status">{error ? '' : busy === 'coach' ? 'Coach is looking…' : busy === 'bot' ? 'Opponent is thinking…' : busy === 'review' ? 'Reviewing your game…' : over ? 'Game over.' : held ? 'Take another look.' : 'Your move.'}</p>
+        {!error && busy === 'coach' && <Waiting estimateMs={2500} testId="wait-coach" />}
+        {!error && busy === 'bot' && <Waiting estimateMs={1500} testId="wait-bot" />}
+        {!error && busy === 'review' && <Waiting estimateMs={Math.max(4000, moves.length * 600)} testId="wait-review" />}
         {error && <p className="error">{error} {!over && <button onClick={() => setRetry((r) => r + 1)}>Retry</button>}</p>}
         {held && (
-          <div className="entry habit">
+          <div className="entry habit pause" data-testid="pause">
             <div className="tag">Pause: {held.a.moveSan}</div>
-            <p>{reveal === 0 ? 'Something important is happening here. What was your idea?' : reveal === 1 ? `Hint: think about ${held.a.findings[0] && held.a.findings[0].concept !== 'positional' ? CONCEPT_LABELS[held.a.findings[0].concept].toLowerCase() : 'what your opponent can do next, and what each of your pieces is doing'}.` : null}</p>
-            {reveal < 2 && <textarea aria-label="Your idea" placeholder="Optional: I wanted to…" value={idea} onChange={(e) => setIdea(e.target.value)} />}
+            {reveal < 2 && <>
+              <p>Why did you play <strong>{held.a.moveSan}</strong>? Pick what you were going for, or describe it in your own words.</p>
+              <div className="chips" role="group" aria-label="Suggested ideas">
+                {suggestIdeas(held.a.fenBefore, held.a.moveUci).filter((i) => i.kind !== 'other').map((i) => <button key={i.label} className="chip" disabled={busy === 'idea'} onClick={() => explainIdea(i)}>{i.label}</button>)}
+              </div>
+              <div className="idea-input">
+                <textarea aria-label="Describe your idea" placeholder="Or type it: I wanted to…" value={idea} onChange={(e) => setIdea(e.target.value)} />
+                <div className="row">
+                  {canListen() && <button onClick={toggleListen} aria-pressed={!!listening} title="Uses your browser's speech recognition, which may send the audio to its provider.">{listening ? 'Stop listening' : 'Say it'}</button>}
+                  <button disabled={!idea.trim() || busy === 'idea'} onClick={() => explainIdea(parseIdea(idea, held.a.fenBefore, held.a.moveUci))}>Check my idea</button>
+                </div>
+                {heard && <p className="muted">{heard}</p>}
+              </div>
+              {reveal === 1 && <p className="hint">Hint: think about {held.a.findings[0] && held.a.findings[0].concept !== 'positional' ? CONCEPT_LABELS[held.a.findings[0].concept].toLowerCase() : 'what your opponent can do next, and what each of your pieces is doing'}.</p>}
+            </>}
+            {reveal === 2 && held.verdict && <IdeaFeedback entry={held} view={view} setView={setView} />}
+            {busy === 'idea' && <Waiting label="Checking your idea…" estimateMs={2000} />}
             <div className="row">
-              <button className="primary" onClick={takeBack}>Try again</button>
+              <button className="primary" onClick={() => { stopSpeaking(); setView('mine'); takeBack(); }}>Try again</button>
               {reveal === 0 && <button onClick={() => setReveal(1)}>Hint</button>}
-              {reveal < 2 && <button onClick={() => (idea.trim() ? discussIdea() : setReveal(2))} disabled={busy === 'idea'}>Explain</button>}
-              <button onClick={() => setHeld(null)}>Keep my move</button>
+              {reveal < 2 && <button onClick={() => explainIdea({ kind: 'other', label: '' })} disabled={busy === 'idea'}>Just show me</button>}
+              <button onClick={() => { stopSpeaking(); setView('mine'); setHeld(null); }}>Keep my move</button>
             </div>
-            {reveal === 2 && entryView(log.find((e) => e.ply === held.ply) ?? held)}
+            {reveal === 2 && <details><summary>Engine details</summary>{entryView(log.find((e) => e.ply === held.ply) ?? held)}</details>}
+          </div>
+        )}
+        {!held && focusEntry && (
+          <div className="entry pause">
+            <div className="tag">Move {Math.floor(focusEntry.ply / 2) + 1}: {focusEntry.a.moveSan}</div>
+            <IdeaFeedback entry={focusEntry} view={view} setView={setView} />
+            <button onClick={() => { setFocusEntry(null); setView('mine'); }}>Back to the game</button>
           </div>
         )}
         {!held && !quiet && !over && latest && entryView(latest)}
@@ -237,7 +302,7 @@ export function Play() {
           <>
             {summary && <p className="summary">{summary}</p>}
             <h3>{key.length ? 'Moments that mattered' : busy ? '' : 'No big mistakes found'}</h3>
-            {key.map((e) => <div key={e.ply}>{entryView(e.c.text ? e : { ...e, c: { ...e.c, text: templateComment(e.a) } })}</div>)}
+            {key.map((e) => <div key={e.ply}>{entryView(e.c.text ? e : { ...e, c: { ...e.c, text: templateComment(e.a) } })}<button className="link" onClick={() => showOnBoard(e)}>Show on the board</button></div>)}
             {focus && opponent === 'human' && <p className="muted">The opponent was leaning toward: {focus.label.toLowerCase()}.</p>}
           </>
         )}
@@ -251,4 +316,29 @@ function resultOf(moves: string[], side: Color): 'win' | 'loss' | 'draw' {
   const g = new Chess();
   moves.forEach((m) => applyUci(g, m));
   return g.isCheckmate() ? (g.turn() === side ? 'loss' : 'win') : 'draw';
+}
+
+/** The checked verdict on an idea, with a key for the arrows on the board. */
+function IdeaFeedback({ entry, view, setView }: { entry: Entry; view: 'mine' | 'better'; setView: (v: 'mine' | 'better') => void }) {
+  const v = entry.verdict!;
+  const brushes = new Set(v.arrows.map((a) => a.brush));
+  return (
+    <div className="idea-feedback">
+      <p className={`verdict ${v.tone}`}>{TONE[v.tone]}</p>
+      <p>{entry.c.text}</p>
+      {entry.c.source !== 'built-in' && <ul className="checked">{v.points.map((p) => <li key={p}>{p}</li>)}</ul>}
+      {v.betterArrow && (
+        <div className="segmented small" role="radiogroup" aria-label="Board view">
+          <button role="radio" aria-checked={view === 'mine'} className={view === 'mine' ? 'on' : ''} onClick={() => setView('mine')}>After your move</button>
+          <button role="radio" aria-checked={view === 'better'} className={view === 'better' ? 'on' : ''} onClick={() => setView('better')}>The better move</button>
+        </div>
+      )}
+      <ul className="arrow-key">
+        {view === 'mine' && brushes.has('blue') && <li><span className="akey blue" />your idea</li>}
+        {view === 'mine' && brushes.has('red') && <li><span className="akey red" />their best answer</li>}
+        {view === 'mine' && brushes.has('yellow') && <li><span className="akey yellow" />your piece in danger</li>}
+        {view === 'better' && <li><span className="akey green" />better move</li>}
+      </ul>
+    </div>
+  );
 }

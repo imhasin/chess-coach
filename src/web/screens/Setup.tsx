@@ -8,6 +8,7 @@ import { hosted } from '../coach';
 import { analysisPool, sideEngine, human } from '../engines';
 import { useStore, type Data, type Site } from '../store';
 import { useNav } from '../main';
+import { Waiting } from '../Waiting';
 
 const SPEEDS = ['bullet', 'blitz', 'rapid', 'classical', 'daily'] as const;
 const SITE_NAME: Record<Site, string> = { chesscom: 'Chess.com', lichess: 'Lichess' };
@@ -31,6 +32,8 @@ export function Setup() {
   const [stage, setStage] = useState('');
   const [message, setMessage] = useState('');
   const [progress, setProgress] = useState<{ done: number; total: number }>();
+  /** progress of the download or the level step, before per-game progress exists */
+  const [phase, setPhase] = useState<{ value?: number; max?: number; estimateMs?: number }>();
   const [running, setRunning] = useState(false);
   const [ready, setReady] = useState(false);
   const busy = useRef(false);
@@ -44,7 +47,7 @@ export function Setup() {
   const waiting = data.games.filter((g) => g.source !== 'coach' && !analysed.has(g.id));
   const options = (): ImportOptions => ({
     timeClasses: speeds, minRating: num(minRating), maxRating: num(maxRating),
-    onProgress: (kept, scanned, where) => setImported(`Downloading… kept ${kept} of ${scanned} games looked at (${where})`),
+    onProgress: (kept, scanned, where) => { setImported(`Downloading… kept ${kept} of ${scanned} games looked at (${where})`); setPhase({ value: kept, max }); },
   });
   const rangeError = (() => {
     const lo = num(minRating), hi = num(maxRating);
@@ -55,10 +58,10 @@ export function Setup() {
 
   async function run(job: () => Promise<void>) {
     if (busy.current) return;
-    busy.current = true; stop.current = false; setRunning(true); setReady(false); setProgress(undefined);
+    busy.current = true; stop.current = false; setRunning(true); setReady(false); setProgress(undefined); setPhase({ estimateMs: 6000 });
     try { await job(); }
     catch (e) { setStage(''); setMessage(`Stopped: ${(e as Error).message}`); }
-    busy.current = false; setRunning(false);
+    busy.current = false; setRunning(false); setPhase(undefined);
   }
 
   /** Saves new games and returns the full list of games. */
@@ -88,7 +91,9 @@ export function Setup() {
       from && !hosted ? fetchSiteRatings(from.site, from.user, (u, i) => fetch(u, i)).catch(() => undefined) : Promise.resolve(undefined),
     ]);
     const rated = typicalRating(real);
-    const fit = await fitLevel(model, fitGames(real), 60, (d, t) => { if (d % 60 === 0) setMessage(`Comparing your moves with players at different levels: ${Math.round((100 * d) / t)}%`); });
+    setPhase({ estimateMs: 8000 });
+    const fit = await fitLevel(model, fitGames(real), 60, (d, t) => { if (d % 60 === 0) { setMessage(`Comparing your moves with players at different levels: ${Math.round((100 * d) / t)}%`); setPhase({ value: d, max: t }); } });
+    setPhase({ estimateMs: 6000 });
     setMessage('Measuring your level in the opening, middlegame and endgame…');
     const phases = await fitLevelByPhase(model, fitGames(real), 40, fit?.level);
     if (settings.autoLevel !== false) level = chooseLevel(settings.level, rated?.rating, fit?.level);
@@ -116,7 +121,7 @@ export function Setup() {
     const engines = analysisPool();
     setStage('Step 2 of 2: analysing every move');
     setMessage(`Analysing ${todo.length} games, newest first, with ${engines.length} engines in parallel.`);
-    setProgress({ done: 0, total: todo.length });
+    setPhase(undefined); setProgress({ done: 0, total: todo.length });
     const result = await analyseMany(engines, await human(), todo, {
       level, shouldStop: () => stop.current,
       onReport: (report) => update((d) => ({ reports: [...d.reports.filter((r) => r.gameId !== report.gameId), report] })),
@@ -130,7 +135,7 @@ export function Setup() {
       : stop.current ? `Paused after ${result.done} games.${failures}`
       : `Your coach is ready. Analysed ${result.done} game${result.done === 1 ? '' : 's'}.${failures}`, !result.gaveUp && !stop.current);
   }
-  function finish(text: string, done = false) { setStage(''); setMessage(text); setProgress(undefined); setReady(done); }
+  function finish(text: string, done = false) { setStage(''); setMessage(text); setProgress(undefined); setPhase(undefined); setReady(done); }
 
   function importFromSite() {
     const user = data.settings[site].trim();
@@ -218,7 +223,7 @@ export function Setup() {
       <div className="status-block" aria-live="polite">
         <p data-testid="import-status">{imported}</p>
         {stage && <p className="stage">{stage}</p>}
-        {progress && <progress max={progress.total} value={progress.done} />}
+        {progress ? <Waiting value={progress.done} max={progress.total} testId="analysis-progress" /> : running && phase ? <Waiting value={phase.value} max={phase.max} estimateMs={phase.estimateMs} /> : null}
         <p data-testid="games-status">{message}</p>
       </div>
       <div className="row">

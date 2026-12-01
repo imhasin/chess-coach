@@ -6,6 +6,7 @@ import { acceptedMoves, teachMove, hasClearBest, CONCEPT_TIPS, type DrillMode, t
 import { CONCEPT_LABELS, type Color, type EngineLine } from '../core/types';
 import { Board } from './Board';
 import { playEngine, bestHuman } from './engines';
+import { Waiting } from './Waiting';
 
 export type Outcome = 'again' | 'hard' | 'good';
 const MAX_STEPS = 3;
@@ -106,6 +107,7 @@ export function PuzzleTrainer({ item, mode, level, onDone }: { item: PuzzleItem;
         <p className="eyebrowless">From your game on {new Date(m.playedAt).toLocaleDateString()}. You played <strong>{m.moveSan}</strong> and lost {Math.round(m.loss)} points of winning chances.</p>
         <h2>{me === 'w' ? 'White' : 'Black'} to move</h2>
         <p role="status" className={state === 'solved' ? 'good' : ''}>{message}</p>
+        {(state === 'loading' || state === 'checking') && <Waiting estimateMs={2500} />}
         {played.length > 0 && <p className="moves">{played.join(' ')}</p>}
         <div className="row">
           {state === 'try' && !hint && <button onClick={showHint}>Hint</button>}

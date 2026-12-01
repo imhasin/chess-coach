@@ -3,6 +3,7 @@ import { weaknesses, focusTheme, fitLevel, allMistakes } from '../../core/player
 import { analysed, overview } from '../../core/stats';
 import { puzzleList } from '../../core/train';
 import { useNav } from '../main';
+import { Waiting } from '../Waiting';
 import { dueDrills } from '../../core/drills';
 import { human, playEngine, bestHuman, strongInfo, chosenHumanVariant, wantsFullEngine, type EngineChoice, type HumanChoice } from '../engines';
 import { START_FEN } from '../../core/chess';
@@ -69,19 +70,24 @@ export function Settings() {
   const setLevel = (level: number, autoLevel = false) => update((d) => ({ settings: { ...d.settings, level, autoLevel } }));
 
   async function fit() {
-    setMessage('Loading the human model…');
+    setMessage('Loading the human model…'); setFitting({ d: 0, t: 0 });
     try {
-      const r = await fitLevel(await human(), data.games.filter((g) => g.source !== 'coach' && g.timeClass !== 'bullet'), 120, (d, t) => { if (d % 50 === 0) setMessage(`Fitting… ${Math.round((100 * d) / t)}%`); });
+      const r = await fitLevel(await human(), data.games.filter((g) => g.source !== 'coach' && g.timeClass !== 'bullet'), 120, (d, t) => { if (d % 50 === 0) { setMessage(`Fitting… ${Math.round((100 * d) / t)}%`); setFitting({ d, t }); } });
+      setFitting(null);
       if (!r) return setMessage('Not enough positions. Import more non-bullet games.');
       setLevel(r.level);
       setMessage(`Your moves are best predicted at the ${r.level} setting (${r.positions} positions). Treat it as an estimate, not a rating.`);
     } catch (e) { setMessage((e as Error).message); }
+    setFitting(null);
   }
   const [checks, setChecks] = useState<string[]>([]);
+  const [checking, setChecking] = useState<string>();
+  const [fitting, setFitting] = useState<{ d: number; t: number } | null>(null);
   async function systemCheck() {
     setChecks(['Checking. The first load downloads about 40 MB…']);
     const out: string[] = [];
     const run = async (name: string, job: () => Promise<string>) => {
+      setChecking(name);
       const t = performance.now();
       try {
         const detail = await Promise.race([job(), new Promise<never>((_, no) => setTimeout(() => no(new Error('no response after 90 seconds')), 90000))]);
@@ -96,6 +102,7 @@ export function Settings() {
     const label = source === 'claude' ? 'Claude' : 'On-device AI';
     if (source) await run(label, async () => (await askAI('move', { your_move: 'e4', verdict: 'Fine', facts: [], reply_line: [], better: [], max_words: 20 })).text.slice(0, 80));
     else setChecks([...out, 'AI wording: not available here, so built-in comments are used.']);
+    setChecking(undefined);
   }
   const download = async () => {
     if (hosted) {
@@ -116,7 +123,8 @@ export function Settings() {
       <h2>Settings</h2>
       <label>Your level (Lichess-like scale) <input type="number" min={600} max={2600} step={50} value={data.settings.level} onChange={(e) => setLevel(Number(e.target.value) || 1200)} onBlur={(e) => setLevel(Math.max(600, Math.min(2600, Number(e.target.value) || 1200)))} /></label>
       <label><input type="checkbox" checked={data.settings.autoLevel !== false} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, autoLevel: v } })); }} /> Set my level automatically when I import games</label>
-      <button onClick={fit}>Estimate from my games</button>
+      <button onClick={fit} disabled={!!fitting}>Estimate from my games</button>
+      {fitting && <Waiting value={fitting.t ? fitting.d : undefined} max={fitting.t || undefined} estimateMs={fitting.t ? undefined : 4000} />}
       <p role="status">{message}</p>
       <h3>Engines</h3>
       <p className="muted">The strongest settings download about 100 MB (Stockfish) and up to 310 MB (Maia-3 79M) once, then load from browser storage. Bulk analysis of many games always uses the fast built-in engines so imports stay quick.</p>
@@ -126,6 +134,7 @@ export function Settings() {
       <label>Human-move model <select value={data.settings.human ?? 'auto'} onChange={(e) => update((d) => ({ settings: { ...d.settings, human: e.target.value as HumanChoice } }))}>
         <option value="auto">Automatic (largest this device can run)</option><option value="79m">Maia-3 79M, most accurate (310 MB, needs a GPU to be quick)</option><option value="23m">Maia-3 23M (90 MB)</option><option value="5m">Maia-3 5M, fastest (built in)</option>
       </select></label>
+      <label><input type="checkbox" checked={data.settings.preload !== false} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, preload: v } })); }} /> Download the strongest engines in the background when the site opens (computers on normal connections only)</label>
       <EngineNow />
       <h3>Comment wording</h3>
       <p>The moves, threats and better moves always come from the engines. AI only rewords them, and a reply that mentions anything not in the analysis is thrown away.</p>
@@ -140,6 +149,7 @@ export function Settings() {
       <label><input type="checkbox" checked={data.settings.useClaude} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, useClaude: v } })); }} /> Use AI wording when available</label>
       <h3>System check</h3>
       <button onClick={systemCheck}>Run system check</button>
+      {checking && <Waiting label={`Checking ${checking}…`} estimateMs={checking.includes('strongest') ? 20000 : 3000} />}
       <ul data-testid="checks">{checks.map((c) => <li key={c}>{c}</li>)}</ul>
       <h3>Your data</h3>
       <p className="muted">Stored in this browser only, and a browser can clear it, so export a backup now and then. {data.disagreements.length} disputed comments saved.</p>

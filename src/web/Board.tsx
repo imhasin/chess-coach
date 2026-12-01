@@ -8,7 +8,7 @@ import '@lichess-org/chessground/assets/chessground.base.css';
 import '@lichess-org/chessground/assets/chessground.brown.css';
 import '@lichess-org/chessground/assets/chessground.cburnett.css';
 
-interface Props { fen: string; orientation: Color; interactive: boolean; lastMove?: string; arrows?: { uci: string; brush: 'green' | 'red' }[]; onMove?: (uci: string) => void }
+interface Props { fen: string; orientation: Color; interactive: boolean; lastMove?: string; arrows?: { uci: string; brush: 'green' | 'red' | 'blue' | 'yellow' }[]; onMove?: (uci: string) => void }
 
 export function Board({ fen, orientation, interactive, lastMove, arrows = [], onMove }: Props) {
   const el = useRef<HTMLDivElement>(null);

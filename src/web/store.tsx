@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { get, set, clear } from 'idb-keyval';
+import { Waiting } from './Waiting';
 import type { Game } from '../core/games';
 import type { LevelChoice } from '../core/pipeline';
 import type { GameReport } from '../core/analysis';
@@ -14,6 +15,10 @@ export type Site = 'chesscom' | 'lichess';
 export interface Settings {
   level: number; chesscom: string; lichess: string; useClaude: boolean; autoLevel?: boolean;
   site?: Site; engine?: EngineChoice; human?: HumanChoice; drillMode?: DrillMode;
+  /** get engines ready as soon as the site opens */
+  preload?: boolean;
+  /** speak the coach's comments aloud */
+  voice?: boolean;
 }
 
 export interface Data {
@@ -40,8 +45,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [saveError, setSaveError] = useState('');
   const loaded = useRef(false);
   useEffect(() => { get(KEY).then((d) => { loaded.current = true; setData({ ...EMPTY, ...d, settings: { ...EMPTY.settings, ...(d?.settings ?? {}) } }); }).catch(() => { setSaveError('Browser storage is unavailable, so nothing will be saved.'); setData(EMPTY); }); }, []);
-  useEffect(() => { if (data && loaded.current) set(KEY, data).catch(() => setSaveError('Could not save your latest changes.')); }, [data]);
+  // Saving copies everything, which grows with each analysed game, so saves are
+  // spaced out (at most one every 3 seconds) and flushed when the tab is hidden or closed.
+  const latest = useRef<Data | null>(null);
+  const lastSave = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const save = useCallback(() => {
+    clearTimeout(timer.current); timer.current = undefined;
+    if (!latest.current || !loaded.current) return;
+    lastSave.current = Date.now();
+    set(KEY, latest.current).catch(() => setSaveError('Could not save your latest changes.'));
+  }, []);
+  useEffect(() => {
+    if (!data || !loaded.current) return;
+    latest.current = data;
+    const wait = 3000 - (Date.now() - lastSave.current);
+    if (wait <= 0) save();
+    else if (!timer.current) timer.current = setTimeout(save, wait);
+  }, [data, save]);
+  useEffect(() => {
+    const flush = () => { if (timer.current) save(); };
+    const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', flush);
+    return () => { document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', flush); };
+  }, [save]);
   const update = useCallback((fn: (d: Data) => Partial<Data>) => setData((d) => ({ ...d!, ...fn(d!) })), []);
-  if (!data) return <p className="pad">Loading…</p>;
-  return <Ctx.Provider value={{ data, update, replace: (d) => setData({ ...EMPTY, ...d }), wipe: async () => { await clear(); setData(EMPTY); }, saveError }}>{children}</Ctx.Provider>;
+  if (!data) return <div className="pad"><Waiting label="Loading your data…" estimateMs={800} /></div>;
+  return <Ctx.Provider value={{ data, update, replace: (d) => setData({ ...EMPTY, ...d }), wipe: async () => { clearTimeout(timer.current); timer.current = undefined; latest.current = null; await clear(); setData(EMPTY); }, saveError }}>{children}</Ctx.Provider>;
 }
