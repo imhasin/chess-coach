@@ -58,7 +58,12 @@ async function verifiedModel(variant: '23m' | '79m'): Promise<ArrayBuffer> {
   if (await ok(cached)) return cached!;
   // A copy saved by an earlier version of the app, if it passes the same check.
   const legacy = await (await (await caches.open('maia3-js').catch(() => undefined))?.match(`https://huggingface.co/cemoss17/maia3-onnx/resolve/main/maia3_${variant}.onnx`))?.arrayBuffer();
-  if (await ok(legacy)) { await cache?.put(url, new Response(legacy!)).catch(() => {}); return legacy!; }
+  if (await ok(legacy)) {
+    await cache?.put(url, new Response(legacy!)).catch(() => {});
+    // The verified copy now lives in our own cache; drop the old one so it is not stored twice.
+    await caches.delete('maia3-js').catch(() => {});
+    return legacy!;
+  }
   const r = await fetch(url);
   if (!r.ok || !r.body) throw new Error(`model download failed (HTTP ${r.status})`);
   const reader = r.body.getReader();
