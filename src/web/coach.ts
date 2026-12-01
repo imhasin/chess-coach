@@ -11,10 +11,9 @@ let sampler: Promise<any> | undefined;
 let denied = false;
 const getSampler = () => (sampler ??= (window as any).claude.use('sample').catch(() => null));
 
-export async function claudeStatus(): Promise<{ claude: boolean; moveModel?: string; reviewModel?: string; server?: boolean }> {
-  if (hosted) return { claude: !denied && !!(await getSampler()) };
-  // A plain web host has no coach server, so this request fails and built-in comments are used.
-  try { const r = await fetch('api/status'); return { ...(await r.json()), server: true }; } catch { return { claude: false, server: false }; }
+export async function claudeStatus(): Promise<{ claude: boolean }> {
+  // Claude wording exists only on the Claude-hosted page, using the viewer's own Claude account.
+  return { claude: hosted && !denied && !!(await getSampler()) };
 }
 
 const WHY: Record<string, string> = {
@@ -25,23 +24,17 @@ const WHY: Record<string, string> = {
 };
 
 export async function askClaude(kind: 'move' | 'review', packet: unknown): Promise<string> {
-  if (hosted) {
-    const sample = await getSampler();
-    if (!sample) throw new Error('Claude is not available in this view.');
-    const prompt = `${kind === 'review' ? REVIEW : SYSTEM}\n\nReply with the coach's words only.\n\nJSON:\n${JSON.stringify(packet)}`;
-    try {
-      const r = await sample(prompt, { modelTier: kind === 'review' ? 'default' : 'quick' });
-      if (r.truncated) throw { code: 'truncated', message: 'The reply was cut short.' };
-      return r.text.trim();
-    } catch (e: any) {
-      if (e?.code === 'not_granted' || e?.code === 'sampling_disabled') denied = true;
-      throw new Error(WHY[e?.code] ?? e?.message ?? 'Claude could not answer.');
-    }
+  const sample = hosted ? await getSampler() : null;
+  if (!sample) throw new Error('Claude is not available in this view.');
+  const prompt = `${kind === 'review' ? REVIEW : SYSTEM}\n\nReply with the coach's words only.\n\nJSON:\n${JSON.stringify(packet)}`;
+  try {
+    const r = await sample(prompt, { modelTier: kind === 'review' ? 'default' : 'quick' });
+    if (r.truncated) throw { code: 'truncated', message: 'The reply was cut short.' };
+    return r.text.trim();
+  } catch (e: any) {
+    if (e?.code === 'not_granted' || e?.code === 'sampling_disabled') denied = true;
+    throw new Error(WHY[e?.code] ?? e?.message ?? 'Claude could not answer.');
   }
-  const r = await fetch('api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, packet }) });
-  const body = await r.json();
-  if (!r.ok) throw new Error(body.error ?? 'Coach unavailable');
-  return body.text;
 }
 
 // ---- Free on-device AI (the browser's built-in model, e.g. Gemini Nano in desktop Chrome) ----

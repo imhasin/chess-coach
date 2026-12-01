@@ -124,9 +124,7 @@ export function Settings() {
         {device === 'unavailable' && <p className="muted">Your browser has built-in AI, but not on this device. It needs a computer with enough memory and free disk space. Built-in comments are used.</p>}
         {device === 'unsupported' && <p className="muted">For free AI wording, open this site in Chrome 148 or newer on a Windows, Mac, Linux or Chromebook Plus computer. Here, built-in comments are used.</p>}
       </div>}
-      <p>{hosted
-        ? status?.claude ? 'Comments use your Claude account and count toward your usage. Claude asks for permission the first time.' : 'Claude is not available in this view, so the coach uses built-in comments.'
-        : status?.claude ? `Connected to Claude. Moves: ${status.moveModel}. Reviews: ${status.reviewModel}.` : status?.server ? 'No Claude API key set on this server.' : ''}</p>
+      {hosted && <p>{status?.claude ? 'Comments use your Claude account and count toward your usage. Claude asks for permission the first time.' : 'Claude is not available in this view, so the coach uses built-in comments.'}</p>}
       <label><input type="checkbox" checked={data.settings.useClaude} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, useClaude: v } })); }} /> Use AI wording when available</label>
       <h3>System check</h3>
       <button onClick={systemCheck}>Run system check</button>
@@ -138,7 +136,7 @@ export function Settings() {
           const f = e.target.files?.[0]; if (!f) return;
           try { const d = JSON.parse(await f.text()); if (!d.settings || !Array.isArray(d.games)) throw new Error(); replace(d); setMessage('Backup restored.'); } catch { setMessage('That is not a backup from this app.'); }
         }} /></label></div>
-      <p className="muted">Uses Stockfish.js and chessground (GPL-3.0), Maia-3 by the University of Toronto CSSLab (AGPL-3.0) through maia3-js (MIT), and chess.js (BSD). This app is free software under AGPL-3.0.{!hosted && status?.server === false && <> <a href={(import.meta as any).env?.VITE_SOURCE_URL ?? 'source.zip'}>Source code of this app (AGPL-3.0)</a>.</>}</p>
+      <p className="muted">Uses Stockfish.js and chessground (GPL-3.0), Maia-3 by the University of Toronto CSSLab (AGPL-3.0) through maia3-js (MIT), and chess.js (BSD). This app is free software under AGPL-3.0. <a href="https://github.com/imhasin/chess-coach" target="_blank" rel="noreferrer">Source code</a>.</p>
       {confirming ? <div className="row"><span>Delete all games and progress? This cannot be undone.</span><button onClick={() => { wipe(); setConfirming(false); }}>Yes, delete</button><button onClick={() => setConfirming(false)}>Cancel</button></div> : <button onClick={() => setConfirming(true)}>Delete all data</button>}
     </div>
   );

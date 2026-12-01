@@ -1,14 +1,13 @@
 {
   "name": "chess-coach",
   "version": "0.1.0",
-  "description": "",
+  "description": "A free chess coach that runs in the browser",
   "scripts": {
     "setup": "node scripts/copy-assets.mjs",
     "predev": "npm run setup",
     "dev": "vite",
     "prebuild": "npm run setup",
     "build": "tsc --noEmit && vite build",
-    "start": "tsx server/index.ts",
     "test": "vitest run",
     "smoke": "tsx scripts/smoke.ts",
     "coach-test": "tsx scripts/coach-test.ts"
