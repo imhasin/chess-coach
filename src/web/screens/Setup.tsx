@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { exportLinks, fetchChessCom, fetchLichess, gameFromPgn, splitPgn, sameGameKey, type Game } from '../../core/games';
-import { analyseMany, chooseLevel, typicalRating, type LevelChoice } from '../../core/pipeline';
+import { analyseMany, chooseLevel, fitGames, typicalRating, type LevelChoice } from '../../core/pipeline';
 import { buildTree, buildRepertoire } from '../../core/openings';
 import { fitLevel } from '../../core/playerModel';
 import { hosted } from '../coach';
@@ -70,7 +70,7 @@ export function Setup() {
     let level = settings.level;
     if (settings.autoLevel !== false) {
       const rated = typicalRating(real);
-      const fit = await fitLevel(model, real.filter((g) => g.timeClass !== 'bullet'), 60, (d, t) => { if (d % 20 === 0) setMessage(`Comparing your moves with players at different levels: ${Math.round((100 * d) / t)}%`); });
+      const fit = await fitLevel(model, fitGames(real), 60, (d, t) => { if (d % 20 === 0) setMessage(`Comparing your moves with players at different levels: ${Math.round((100 * d) / t)}%`); });
       level = chooseLevel(settings.level, rated?.rating, fit?.level);
       const profile: LevelChoice = { level, rating: rated?.rating, speed: rated?.speed, fitted: fit?.level, positions: fit?.positions };
       update((d) => ({ profile, settings: { ...d.settings, level } }));

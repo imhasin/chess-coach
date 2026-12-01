@@ -49,7 +49,8 @@ export function speedOf(timeControl = ''): string {
 /** A readable opening name from the headers Chess.com (ECOUrl) or Lichess (Opening) write. */
 export function openingName(h: Record<string, string>): string | undefined {
   if (h.Opening && h.Opening !== '?') return h.Opening.split(':')[0].trim();
-  const slug = h.ECOUrl?.split('/openings/')[1];
+  // Drop move numbers and moves ("...3.Bd3-g6", "-2.Nf3") before reading the name.
+  const slug = h.ECOUrl?.split('/openings/')[1]?.split(/\.\.\.|\d/)[0];
   if (!slug) return undefined;
   const words: string[] = [];
   for (const w of slug.split('-')) {

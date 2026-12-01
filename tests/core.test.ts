@@ -242,3 +242,15 @@ describe('game summary fact check', () => {
   it('accepts moves and squares from the key moments', () => expect(validateReview('Bb5 was better than Bc4; watch c4.', moments, 100).ok).toBe(true));
   it('rejects a move that is not in the analysis', () => expect(validateReview('Play Qh5 and win the knight on c6.', moments, 100).ok).toBe(false));
 });
+
+import { fitGames } from '../src/core/pipeline';
+describe('live-test fixes', () => {
+  it('cuts move text out of Chess.com opening names', () => {
+    expect(openingName({ ECOUrl: 'https://www.chess.com/openings/Owens-Defense...3.Bd3-g6' })).toBe('Owens Defense');
+    expect(openingName({ ECOUrl: 'https://www.chess.com/openings/Queens-Pawn-Opening-2.Nf3' })).toBe('Queens Pawn Opening');
+  });
+  it('leaves bullet and daily games out of the level fit', () => {
+    const g = gameFromPgn(PGN, ['me'])!;
+    expect(fitGames(['bullet', 'daily', 'rapid', 'blitz'].map((timeClass) => ({ ...g, timeClass }))).map((x) => x.timeClass)).toEqual(['rapid', 'blitz']);
+  });
+});

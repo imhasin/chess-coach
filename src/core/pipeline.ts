@@ -9,6 +9,9 @@ export const MAX_LEVEL = 2600;
 
 export interface LevelChoice { level: number; rating?: number; speed?: string; fitted?: number; positions?: number }
 
+/** Games whose moves show your real-time level: no bullet (rushed) and no daily (days per move). */
+export const fitGames = (games: Game[]) => games.filter((g) => g.source !== 'coach' && g.timeClass !== 'bullet' && g.timeClass !== 'daily');
+
 /** Median rating over your newest games in the speed you play most. */
 export function typicalRating(games: Game[]): { rating: number; speed: string } | undefined {
   const rated = games.filter((g) => g.myRating && g.source !== 'coach').sort((a, b) => b.playedAt - a.playedAt);
