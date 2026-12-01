@@ -74,7 +74,8 @@ async function verifiedModel(variant: '23m' | '79m'): Promise<ArrayBuffer> {
   const ok = async (buf: ArrayBuffer | undefined) => !!buf && buf.byteLength === pin.bytes && (await sha256(buf)) === pin.sha256;
   const cache = await caches.open(MODEL_CACHE).catch(() => undefined);
   const cached = await (await cache?.match(url))?.arrayBuffer();
-  if (await ok(cached)) return cached!;
+  // An older app version may have left an unverified copy elsewhere; it is no longer needed.
+  if (await ok(cached)) { await caches.delete('maia3-js').catch(() => {}); return cached!; }
   // A copy saved by an earlier version of the app, if it passes the same check.
   const legacy = await (await (await caches.open('maia3-js').catch(() => undefined))?.match(legacyUrl(variant)))?.arrayBuffer();
   if (await ok(legacy)) {
