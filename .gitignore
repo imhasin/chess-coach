@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+public/engine/
+public/models/
+coach-test.md
+*.pgn
