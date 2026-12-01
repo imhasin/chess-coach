@@ -53,7 +53,7 @@ export function openingName(h: Record<string, string>): string | undefined {
   const slug = h.ECOUrl?.split('/openings/')[1]?.split(/\.\.\.|\d/)[0];
   if (!slug) return undefined;
   const words: string[] = [];
-  for (const w of slug.split('-')) {
+  for (const w of slug.split('-').filter(Boolean)) {
     if (/^\d/.test(w)) break;
     words.push(w);
     // Stop at the family name so variations are counted together.
