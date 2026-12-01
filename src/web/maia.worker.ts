@@ -44,7 +44,6 @@ async function bundledBytes(): Promise<Uint8Array> {
  * checked against their published SHA-256 before use, so a changed or tampered
  * file is refused (and the app falls back to the bundled model).
  */
-const MODEL_REVISION = '2a8295492e802fdea829cc9d30d8ad42fc3c7f72'; // gitleaks:allow (public commit id, not a secret)
 const PINNED: Record<'23m' | '79m', { sha256: string; bytes: number }> = {
   '23m': { sha256: '6d3431354b6ff7487da940dc60e166dc29bb3d16b5b5a6302f8f62862d27080f', bytes: 92628155 }, // gitleaks:allow (public file hash)
   '79m': { sha256: '49396a696aca6c7be1e691b0ccf4f878adeb3b97c57084c01527c529c3077a35', bytes: 313330925 }, // gitleaks:allow (public file hash)
@@ -55,15 +54,29 @@ async function sha256(buf: ArrayBuffer) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Fixed download addresses: nothing from a message ends up in a URL. */
+function modelUrl(variant: '23m' | '79m'): string {
+  switch (variant) {
+    case '23m': return 'https://huggingface.co/cemoss17/maia3-onnx/resolve/2a8295492e802fdea829cc9d30d8ad42fc3c7f72/maia3_23m.onnx'; // gitleaks:allow (public commit id)
+    case '79m': return 'https://huggingface.co/cemoss17/maia3-onnx/resolve/2a8295492e802fdea829cc9d30d8ad42fc3c7f72/maia3_79m.onnx'; // gitleaks:allow (public commit id)
+  }
+}
+function legacyUrl(variant: '23m' | '79m'): string {
+  switch (variant) {
+    case '23m': return 'https://huggingface.co/cemoss17/maia3-onnx/resolve/main/maia3_23m.onnx';
+    case '79m': return 'https://huggingface.co/cemoss17/maia3-onnx/resolve/main/maia3_79m.onnx';
+  }
+}
+
 async function verifiedModel(variant: '23m' | '79m'): Promise<ArrayBuffer> {
   const pin = PINNED[variant];
-  const url = `https://huggingface.co/cemoss17/maia3-onnx/resolve/${MODEL_REVISION}/maia3_${variant}.onnx`;
+  const url = modelUrl(variant);
   const ok = async (buf: ArrayBuffer | undefined) => !!buf && buf.byteLength === pin.bytes && (await sha256(buf)) === pin.sha256;
   const cache = await caches.open(MODEL_CACHE).catch(() => undefined);
   const cached = await (await cache?.match(url))?.arrayBuffer();
   if (await ok(cached)) return cached!;
   // A copy saved by an earlier version of the app, if it passes the same check.
-  const legacy = await (await (await caches.open('maia3-js').catch(() => undefined))?.match(`https://huggingface.co/cemoss17/maia3-onnx/resolve/main/maia3_${variant}.onnx`))?.arrayBuffer();
+  const legacy = await (await (await caches.open('maia3-js').catch(() => undefined))?.match(legacyUrl(variant)))?.arrayBuffer();
   if (await ok(legacy)) {
     await cache?.put(url, new Response(legacy!)).catch(() => {});
     // The verified copy now lives in our own cache; drop the old one so it is not stored twice.
