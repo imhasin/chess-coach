@@ -20,6 +20,10 @@ export interface Settings {
   preload?: boolean;
   /** speak the coach's comments aloud */
   voice?: boolean;
+  /** the browser voice to use ('' = most natural available) and its speed */
+  voiceName?: string; voiceRate?: number;
+  /** show Stockfish's evaluation bar beside boards (never in puzzles) */
+  evalBar?: boolean;
 }
 
 export interface Data {
@@ -30,6 +34,8 @@ export interface Data {
   openingDrills?: Record<string, DrillLine>;
   /** ranked openings to learn, for one level and amount of games */
   suggestions?: { key: string; at: number; list: Suggestion[] };
+  /** opening courses: the steps done, by colour, opening and level */
+  courses?: Record<string, string[]>;
   /** puzzle library results; seen keeps the last 500 puzzle ids so they are not repeated */
   library?: { solved: number; failed: number; seen: string[] };
   games: Game[];
@@ -81,3 +87,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   if (!data) return <div className="pad"><Waiting label="Loading your data…" estimateMs={800} /></div>;
   return <Ctx.Provider value={{ data, update, replace: (d) => setData({ ...EMPTY, ...d }), wipe: async () => { clearTimeout(timer.current); timer.current = undefined; latest.current = null; await clear(); setData(EMPTY); }, saveError }}>{children}</Ctx.Provider>;
 }
+
+/** Whether to show the evaluation bar beside boards (on unless turned off in Settings). */
+export const useShowEval = () => useStore().data.settings.evalBar !== false;

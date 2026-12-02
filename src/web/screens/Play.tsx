@@ -11,7 +11,7 @@ import type { Mistake } from '../../core/analysis';
 import { Board } from '../Board';
 import { playEngine, bestHuman as human, preloadStrongEngine } from '../engines';
 import { comment, askAI, aiSource, startDevice, type Comment } from '../coach';
-import { useStore } from '../store';
+import { useStore, useShowEval } from '../store';
 import { cardAt, openingSummary } from '../../core/pipeline';
 import { suggestIdeas, parseIdea, judgeIdea, type Idea, type IdeaVerdict, type Arrow } from '../../core/idea';
 import { speak, stopSpeaking, canSpeak, canListen, listen } from '../voice';
@@ -28,6 +28,7 @@ const MODE_HELP: Record<Mode, string> = {
 };
 
 export function Play() {
+  const showEval = useShowEval();
   const { data, update } = useStore();
   const [mode, setMode] = useState<Mode>('teach');
   const [side, setSide] = useState<Color>('w');
@@ -246,7 +247,7 @@ export function Play() {
         const better = view === 'better' && shown?.verdict?.betterArrow;
         const fen = shown ? (better ? shown.a.fenBefore : shown.a.fenAfter) : game.fen();
         const arrows = shown?.verdict ? (better ? [toUciArrow(shown.verdict.betterArrow!)] : shown.verdict.arrows.map(toUciArrow)) : [];
-        return <Board fen={fen} orientation={side} interactive={!shown && myTurn && !busy && !held} lastMove={shown ? (better ? undefined : shown.a.moveUci) : moves[moves.length - 1]} onMove={onMove} arrows={arrows} />;
+        return <Board evalBar={showEval} fen={fen} orientation={side} interactive={!shown && myTurn && !busy && !held} lastMove={shown ? (better ? undefined : shown.a.moveUci) : moves[moves.length - 1]} onMove={onMove} arrows={arrows} />;
       })()}
       <div className="panel">
         <div className="row">

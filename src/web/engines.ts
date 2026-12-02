@@ -102,6 +102,9 @@ export const backgroundEngine = () => analysisPool()[0];
 let side: UciEngine | undefined;
 /** One extra lite worker, so the opening map builds while games are analysed. */
 export const sideEngine = () => (side ??= liteWorker());
+let evalWorker: UciEngine | undefined;
+/** A dedicated small engine for the evaluation bar, so the bar never waits behind analysis. */
+export const evalEngine = () => (evalWorker ??= liteWorker());
 
 // ---------- Maia-3 (runs in its own worker) ----------
 

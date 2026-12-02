@@ -6,6 +6,7 @@ import { acceptedMoves, teachMove, hasClearBest, CONCEPT_TIPS, type DrillMode, t
 import { speak, stopSpeaking } from './voice';
 import { CONCEPT_LABELS, type Color, type EngineLine } from '../core/types';
 import { Board } from './Board';
+import { useShowEval } from './store';
 import { playEngine, bestHuman } from './engines';
 import { Waiting } from './Waiting';
 
@@ -133,6 +134,7 @@ export function PuzzleTrainer({ item, mode, level, onDone }: { item: PuzzleItem;
  * play yours. Every move comes with its reasons, shown and (with the voice coach on) spoken.
  */
 export function DrillTrainer({ drill, voice, onDone }: { drill: DrillLine; voice: boolean; onDone: (o: Outcome) => void }) {
+  const showEval = useShowEval();
   const [ply, setPly] = useState(0);
   const [slips, setSlips] = useState(0);
   const [wrong, setWrong] = useState(0);
@@ -147,22 +149,19 @@ export function DrillTrainer({ drill, voice, onDone }: { drill: DrillLine; voice
   const cur = drill.plies[ply];
   const finished = ply >= drill.plies.length;
   const last = ply > 0 ? drill.plies[ply - 1] : undefined;
-  const say = (p: DrillPly, prefix = '') => { if (voice) speaking.current = speak(`${prefix}${p.yours ? 'You play' : 'They play'} ${p.san}. ${p.why.join(' ')}`); };
+  const say = (p: DrillPly, prefix = '', queue = false) => { if (voice) speaking.current = speak(`${prefix}${p.yours ? '' : 'They reply '}${p.san}. ${p.why.join(' ')}`, { queue }); };
 
-  // The opponent's moves play themselves, after any explanation being spoken has finished.
+  // The opponent's moves play themselves straight away; their explanation is spoken after yours.
   useEffect(() => {
     if (finished || !cur || cur.yours) return;
-    let cancelled = false;
-    (async () => {
-      await speaking.current;
-      await new Promise((r) => setTimeout(r, 650));
-      if (cancelled || !alive.current) return;
-      say(cur);
+    const t = setTimeout(() => {
+      if (!alive.current) return;
+      say(cur, '', ply > 0);
       setPly((p) => p + 1);
-    })();
-    return () => { cancelled = true; };
+    }, ply === 0 ? 700 : 450);
+    return () => clearTimeout(t);
   }, [ply, finished]);
-  useEffect(() => { if (finished && voice) speak(slips ? `Line complete, with ${slips} slip${slips > 1 ? 's' : ''}.` : 'Line complete, no slips.'); }, [finished]);
+  useEffect(() => { if (finished && voice) speak(slips ? `Line complete, with ${slips} slip${slips > 1 ? 's' : ''}.` : 'Line complete, no slips.', { queue: true }); }, [finished]);
 
   function attempt(uci: string) {
     if (!cur || !cur.yours || finished) return;
@@ -170,7 +169,7 @@ export function DrillTrainer({ drill, voice, onDone }: { drill: DrillLine; voice
       const alt = uci !== cur.uci;
       setWrong(0); setFlash(undefined);
       setMessage(alt ? `Also good: Stockfish rates it about as well. This line continues with ${cur.san}.` : '');
-      say(cur, alt ? 'Also good. ' : 'Correct. ');
+      say(cur, alt ? 'Also fine. The line continues with ' : 'Good. ');
       setPly(ply + 1);
       return;
     }
@@ -185,7 +184,7 @@ export function DrillTrainer({ drill, voice, onDone }: { drill: DrillLine; voice
   const prepNote = cur?.yours && last?.outOfPrep ? `${last.san} leaves the book. How do you answer?` : '';
   return (
     <div className="trainer" ref={top}>
-      <Board fen={shown} orientation={drill.color} interactive={!!cur?.yours && !finished && !flash} lastMove={last?.uci} onMove={attempt}
+      <Board evalBar={showEval} fen={shown} orientation={drill.color} interactive={!!cur?.yours && !finished && !flash} lastMove={last?.uci} onMove={attempt}
         arrows={cur?.yours && wrong >= 2 ? [{ uci: cur.uci, brush: 'green' }] : []} />
       <div className="trainer-panel">
         <p className="eyebrowless">{drill.kind === 'engine' ? 'Best moves (Stockfish)' : 'Human opponents (out of prep)'}: move {Math.min(Math.ceil(drill.plies.length / 2), Math.floor(ply / 2) + 1)} of {Math.ceil(drill.plies.length / 2)}</p>

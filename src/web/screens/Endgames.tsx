@@ -9,7 +9,7 @@ import { winChance } from '../../core/verdict';
 import { allMistakes } from '../../core/playerModel';
 import { review } from '../../core/drills';
 import type { Color } from '../../core/types';
-import { useStore } from '../store';
+import { useStore, useShowEval } from '../store';
 import { Board } from '../Board';
 import { Waiting } from '../Waiting';
 import { tablebase } from '../tablebase';
@@ -67,6 +67,7 @@ type Phase = 'loading' | 'try' | 'checking' | 'reply' | 'done' | 'over' | 'error
 
 /** Plays one endgame drill: you move, the tablebase judges, the tablebase defends. */
 export function EndgameTrainer({ drill, voice, onDone }: { drill: EndgameDrill; voice: boolean; onDone: (o: Outcome) => void }) {
+  const showEval = useShowEval();
   const [round, setRound] = useState(0);
   const [start, setStart] = useState<string | null>(null);
   const [fen, setFen] = useState<string>(drill.fens[0]);
@@ -184,7 +185,7 @@ export function EndgameTrainer({ drill, voice, onDone }: { drill: EndgameDrill; 
   const finished = phase === 'done' || phase === 'over';
   return (
     <div className="trainer">
-      <Board fen={shown} orientation={side} interactive={phase === 'try'} lastMove={lastMove} onMove={attempt} arrows={hint ? [{ uci: hint, brush: 'green' }] : []} />
+      <Board evalBar={showEval} fen={shown} orientation={side} interactive={phase === 'try'} lastMove={lastMove} onMove={attempt} arrows={hint ? [{ uci: hint, brush: 'green' }] : []} />
       <div className="trainer-panel">
         <h2>{drill.name}</h2>
         <p className="muted">{drill.summary} You play {side === 'w' ? 'White' : 'Black'}; goal: {drill.goal === 'win' ? 'win' : 'hold the draw'}.</p>

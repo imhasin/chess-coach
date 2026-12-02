@@ -192,13 +192,15 @@ export function judgeIdea(idea: Idea, a: MoveAssessment): IdeaVerdict {
 
 /** SAN to words for the voice coach: "Nxf7+" becomes "knight takes f7, check". */
 export function sanToSpeech(san: string): string {
-  if (/^O-O-O/.test(san)) return 'castles long';
-  if (/^O-O/.test(san)) return 'castles';
+  const check = /#$/.test(san) ? ', checkmate' : /\+$/.test(san) ? ', check' : '';
+  if (/^O-O-O/.test(san)) return `castles queenside${check}`;
+  if (/^O-O/.test(san)) return `castles kingside${check}`;
   const m = san.match(/^([KQRBN])?([a-h]?[1-8]?)(x)?([a-h][1-8])(=([QRBN]))?([+#])?/);
   if (!m) return san;
   const P: Record<string, string> = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
-  const words = [m[1] ? P[m[1]] : m[3] ? m[2] : '', m[3] ? 'takes' : '', m[4], m[6] ? `promotes to ${P[m[6]]}` : '', m[7] === '#' ? 'checkmate' : m[7] === '+' ? 'check' : ''];
-  return words.filter(Boolean).join(' ');
+  // "knight to f3", "bishop takes c6", "e4", "e takes d5", "e8, promotes to queen, check"
+  const words = [m[1] ? P[m[1]] : m[3] ? m[2] : '', m[3] ? 'takes' : m[1] ? 'to' : '', m[4]];
+  return words.filter(Boolean).join(' ') + (m[6] ? `, promotes to ${P[m[6]]}` : '') + check;
 }
 
 /** Replaces every move in a sentence with its spoken form. */

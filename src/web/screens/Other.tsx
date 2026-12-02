@@ -11,6 +11,7 @@ import { START_FEN } from '../../core/chess';
 import { claudeStatus, askAI, aiSource, deviceStatus, startDevice, hosted, type DeviceState } from '../coach';
 import { useStore, type Data } from '../store';
 import { allDrills } from './Drills';
+import { canSpeak, englishVoices, onVoices, speak, voiceScore } from '../voice';
 
 export function Today() {
   const { data } = useStore();
@@ -137,6 +138,8 @@ export function Settings() {
       </select></label>
       <label><input type="checkbox" checked={data.settings.preload !== false} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, preload: v } })); }} /> Download the strongest engines in the background when the site opens (computers on normal connections only)</label>
       <EngineNow />
+      <label><input type="checkbox" checked={data.settings.evalBar !== false} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, evalBar: v } })); }} /> Show the evaluation bar beside the board (never during puzzles)</label>
+      <VoiceSettings />
       <h3>Comment wording</h3>
       <p>The moves, threats and better moves always come from the engines. AI only rewords them, and a reply that mentions anything not in the analysis is thrown away.</p>
       {!status?.claude && <div data-testid="device">
@@ -170,4 +173,28 @@ function EngineNow() {
   const [variant, setVariant] = useState<string>();
   useEffect(() => { chosenHumanVariant().then(setVariant); }, []);
   return <p className="muted">On this device: {strongInfo.engine ?? (wantsFullEngine() ? 'full Stockfish (loads when first needed)' : 'Stockfish lite')}; {strongInfo.human ?? (variant ? `Maia-3 ${variant.toUpperCase()} (loads when first needed)` : '…')}.</p>;
+}
+
+/** Voice coach: which voice, how fast, and a test button. */
+function VoiceSettings() {
+  const { data, update } = useStore();
+  const [, redraw] = useState(0);
+  useEffect(() => onVoices(() => redraw((x) => x + 1)), []);
+  if (!canSpeak()) return <><h3>Voice coach</h3><p className="muted">This browser cannot speak. Chrome, Edge and Safari can.</p></>;
+  const list = englishVoices();
+  const set = (patch: Partial<typeof data.settings>) => update((d) => ({ settings: { ...d.settings, ...patch } }));
+  const natural = list.some((v) => voiceScore(v) >= 35);
+  return (
+    <>
+      <h3>Voice coach</h3>
+      <label><input type="checkbox" checked={!!data.settings.voice} onChange={(e) => set({ voice: e.target.checked })} /> Read explanations aloud</label>
+      <label>Voice <select value={data.settings.voiceName ?? ''} onChange={(e) => set({ voiceName: e.target.value })}>
+        <option value="">Most natural available{list[0] ? ` (${list[0].name})` : ''}</option>
+        {list.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
+      </select></label>
+      <label>Speed <input type="range" min={0.8} max={1.4} step={0.05} value={data.settings.voiceRate ?? 1} onChange={(e) => set({ voiceRate: Number(e.target.value) })} /> {(data.settings.voiceRate ?? 1).toFixed(2)}×</label>
+      <button onClick={() => speak('Knight to f3 develops a piece and controls the centre. Next, castle to keep your king safe.')}>Test the voice</button>
+      {!natural && <p className="muted">Only basic voices were found. Microsoft Edge has the most natural free voices (the ones marked Natural), and Chrome's Google voices are also good.</p>}
+    </>
+  );
 }

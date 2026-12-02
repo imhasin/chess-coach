@@ -59,9 +59,12 @@ describe('judging an idea', () => {
 
 describe('voice', () => {
   it('turns moves into words', () => {
-    expect(sanToSpeech('Nxf7+')).toBe('knight takes f7 check');
+    expect(sanToSpeech('Nxf7+')).toBe('knight takes f7, check');
     expect(sanToSpeech('exd5')).toBe('e takes d5');
-    expect(sanToSpeech('O-O')).toBe('castles');
-    expect(speakable('Bc4 was better.')).toBe('bishop c4 was better.');
+    expect(sanToSpeech('e4')).toBe('e4');
+    expect(sanToSpeech('O-O')).toBe('castles kingside');
+    expect(sanToSpeech('O-O-O+')).toBe('castles queenside, check');
+    expect(sanToSpeech('e8=Q#')).toBe('e8, promotes to queen, checkmate');
+    expect(speakable('Bc4 was better.')).toBe('bishop to c4 was better.');
   });
 });

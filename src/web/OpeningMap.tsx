@@ -3,6 +3,7 @@ import { buildTree, findNode, allNodes, pathTo, moveNumber, type TreeNode } from
 import type { FacedLine } from '../core/train';
 import type { Color } from '../core/types';
 import { Board } from './Board';
+import { useShowEval } from './store';
 import { canSpeak, speak } from './voice';
 
 const COL = 58, ROW = 30, PAD_X = 28, PAD_Y = 22;
@@ -18,6 +19,7 @@ export function OpeningMap({ lines, color, level, voice, drillButtons }: {
   /** the drill buttons for one line (rendered by the page, which owns building and progress) */
   drillButtons: (line: FacedLine) => ReactNode;
 }) {
+  const showEval = useShowEval();
   const root = useMemo(() => buildTree(lines), [lines]);
   const nodes = useMemo(() => allNodes(root), [root]);
   const [id, setId] = useState('');
@@ -32,7 +34,15 @@ export function OpeningMap({ lines, color, level, voice, drillButtons }: {
   // Bring the board into view when the map opens.
   useEffect(() => { topRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, []);
 
-  const go = (n: TreeNode) => { setId(n.id); setNote(''); };
+  const [auto, setAuto] = useState(true);
+  const forward = useRef(false);
+  const go = (n: TreeNode) => { forward.current = n.parent?.id === node.id; setId(n.id); setNote(''); };
+  // Their replies play themselves: after you move forward to their turn, the most common reply follows.
+  useEffect(() => {
+    if (!auto || !forward.current || mine || !node.children.length) return;
+    const t = setTimeout(() => { forward.current = true; setId(node.children[0].id); }, 650);
+    return () => clearTimeout(t);
+  }, [id, auto]);
   // Keyboard: left/right to step, up/down to switch between sibling branches.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -71,11 +81,12 @@ export function OpeningMap({ lines, color, level, voice, drillButtons }: {
   return (
     <div className="opening-map" ref={topRef}>
       <div className="map-board">
-        <Board fen={node.fen} orientation={color} interactive lastMove={node.uci || undefined} arrows={arrows} onMove={played} />
+        <Board evalBar={showEval} fen={node.fen} orientation={color} interactive lastMove={node.uci || undefined} arrows={arrows} onMove={played} />
         <div className="row map-nav">
           <button onClick={() => go(root)} disabled={!node.parent} aria-label="Back to the start">Start</button>
           <button onClick={() => node.parent && go(node.parent)} disabled={!node.parent} aria-label="Previous move">Back</button>
           <button onClick={() => node.children[0] && go(node.children[0])} disabled={!node.children.length} aria-label="Next move (most common)">Next</button>
+          <label className="muted"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Play their replies automatically</label>
         </div>
       </div>
       <div className="map-side">
@@ -103,9 +114,10 @@ export function OpeningMap({ lines, color, level, voice, drillButtons }: {
         </div>
         <div className="map-info" aria-live="polite">
           {describe(node, color, level).map((t) => <p key={t}>{t}</p>)}
-          {node.children.length > 1 && !mine && (
+          {node.parent && node.parent.children.length > 1 && node.by !== color && (
             <div className="chips">
-              {node.children.map((c) => <button key={c.id} className="chip" onClick={() => go(c)}>{c.san} <span className="muted">{pct(c.local)}</span></button>)}
+              <span className="muted">Other replies here:</span>
+              {node.parent.children.map((c) => <button key={c.id} className={c.id === node.id ? 'chip on' : 'chip'} onClick={() => { forward.current = false; setId(c.id); }}>{c.san} <span className="muted">{pct(c.local)}</span></button>)}
             </div>
           )}
           {note && <p className="muted">{note}</p>}

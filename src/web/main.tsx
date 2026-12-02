@@ -7,6 +7,7 @@ import { Drills } from './screens/Drills';
 import { Analysis } from './screens/Analysis';
 import { Today, Settings } from './screens/Other';
 import { configureEngines, onEngineStatus, strongInfo, warmUp } from './engines';
+import { configureVoice } from './voice';
 import { Waiting } from './Waiting';
 import './style.css';
 
@@ -29,6 +30,7 @@ function App() {
   const [visited, setVisited] = useState(new Set<Tab>(['Home']));
   const { data, saveError } = useStore();
   useEffect(() => { configureEngines({ engine: data.settings.engine, human: data.settings.human }); }, [data.settings.engine, data.settings.human]);
+  useEffect(() => { configureVoice({ name: data.settings.voiceName, rate: data.settings.voiceRate }); }, [data.settings.voiceName, data.settings.voiceRate]);
   // Start loading engines in the background as soon as the page is up.
   useEffect(() => { warmUp({ strongest: data.settings.preload !== false }); }, []);
   const go = (t: Tab, s?: string) => { setTab(t); setSub(s); setVisited((v) => new Set(v).add(t)); window.scrollTo({ top: 0 }); };

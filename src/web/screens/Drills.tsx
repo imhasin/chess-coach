@@ -12,6 +12,7 @@ import { playEngine, bestHuman } from '../engines';
 import { Waiting } from '../Waiting';
 import { NewOpenings } from './NewOpenings';
 import { OpeningMap } from '../OpeningMap';
+import { CourseCard, CourseRunner, drillKey } from '../Course';
 import { Endgames } from './Endgames';
 import { Library } from './Library';
 
@@ -145,7 +146,6 @@ function Openings() {
   );
 }
 
-const drillKey = (lineId: string, kind: 'engine' | 'human', level: number) => `${lineId}|${kind}|${Math.round(level / 100) * 100}`;
 
 /** One opening: the lines you face, ranked, each with two kinds of drill. */
 export function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: () => void }) {
@@ -155,6 +155,7 @@ export function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: ()
   const [error, setError] = useState('');
   const [building, setBuilding] = useState<{ key: string; d: number; t: number } | null>(null);
   const [active, setActive] = useState<DrillLine | null>(null);
+  const [inCourse, setInCourse] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
@@ -178,6 +179,7 @@ export function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: ()
     if (alive.current) setActive(drill);
   }
 
+  if (inCourse && lines) return <CourseRunner group={group} lines={lines} onExit={() => setInCourse(false)} />;
   if (active) {
     return (
       <>
@@ -203,6 +205,8 @@ export function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: ()
       </div>
       {error && <p className="error">{error}</p>}
       {!lines && !error && <Waiting label="Finding the lines you face…" estimateMs={4000} />}
+      {lines && lines.length > 0 && <CourseCard group={group} lines={lines} onStart={() => setInCourse(true)} />}
+      {lines && lines.length > 0 && <h3 className="map-title">Explore the lines yourself</h3>}
       {lines && lines.length > 0 && (
         <OpeningMap lines={lines} color={group.color} level={level} voice={!!data.settings.voice && canSpeak()} drillButtons={(l) => {
           const kEngine = drillKey(l.id, 'engine', level), kHuman = drillKey(l.id, 'human', level);

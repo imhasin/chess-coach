@@ -5,7 +5,7 @@ import { suggestOpenings, balance, type Suggestion } from '../../core/suggest';
 import { applyUci } from '../../core/chess';
 import type { OpeningGroup } from '../../core/train';
 import type { Color } from '../../core/types';
-import { useStore } from '../store';
+import { useStore, useShowEval } from '../store';
 import { analysisPool, bestHuman } from '../engines';
 import { Board } from '../Board';
 import { Waiting } from '../Waiting';
@@ -95,6 +95,7 @@ function Suggestions({ index, onLearn }: { index: OpeningIndex; onLearn: (e: Sug
 }
 
 function Explorer({ index, onLearn }: { index: OpeningIndex; onLearn: (e: OpeningEntry, c: Color) => void }) {
+  const showEval = useShowEval();
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<OpeningEntry | null>(null);
   const [step, setStep] = useState(0);
@@ -114,7 +115,7 @@ function Explorer({ index, onLearn }: { index: OpeningIndex; onLearn: (e: Openin
       {picked && (
         <div className="explorer-detail">
           <div className="explorer-board">
-            <Board fen={fen} orientation={chooser(picked.uci)} interactive={false} lastMove={step ? picked.uci[step - 1] : undefined} />
+            <Board evalBar={showEval} fen={fen} orientation={chooser(picked.uci)} interactive={false} lastMove={step ? picked.uci[step - 1] : undefined} />
           </div>
           <div>
             <h3>{picked.name} <span className="muted">{picked.eco}</span></h3>
