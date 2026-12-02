@@ -30,6 +30,10 @@ Node.js 22 or newer:
 - **Analysis tab:** where you stand (site rating, Lichess percentile when available, the level your moves match overall and per phase), score, accuracy (Lichess formula, simple mean), blunders per game, conversion of winning positions, saves from bad ones, rating and accuracy over time, accuracy by phase, when mistakes happen, results by colour, game type and opponent strength, accuracy with a low clock, mistake causes, openings and highlights.
 - **Drill my puzzles:** positions from your own mistakes, avoidable and repeated ones first, filterable by theme, played out for up to three moves against Stockfish, with tips per theme.
 - **Drill my openings:** the openings you play, each drilled as the lines most often played against you at your level (Maia-3 predictions, since the Lichess opening database now needs a login) and then a few lines of best play from Stockfish.
+- **New openings:** 3,865 named openings and variations (Lichess opening list) to search and learn as White or Black, and openings suggested for your level: how often opponents near your rating allow the line, how Stockfish rates it, how often people at your level go wrong soon after, and how much theory it has. Each is drilled with best moves and with human replies.
+- **Endgames:** 22 drills from basic mates to Lucena, Philidor, Vancura, queen against pawn and bishop and knight mate, each with the method written out and read by the voice coach. The Lichess tablebase judges every move exactly and defends perfectly. Drills are ordered by the kinds of endgame you go wrong in.
+- **Puzzle library:** puzzles from the Lichess puzzle database by theme and difficulty, with themes picked from your own mistake types.
+- **Mistake causes:** checkmates, hanging pieces, forks, pins, material, ignored threats, longer combinations, king safety, pawn structure, passed pawns, endgame technique, bad trades into endgames and time trouble. Anything else shows as "cause not identified".
 - **Human or computer moves:** in human mode any sound move counts and the taught move is the one stronger humans choose; in computer mode only Stockfish's top moves count.
 - **Play** a human-like opponent at your level that leans toward your openings and weak spots, with comments on your moves.
 
@@ -53,10 +57,10 @@ Rate the positions in `coach-test.md`. The target is agreeing with at least 45 o
 - Data stays in your browser. Export a backup in Settings. On the Claude-hosted page with Claude on, move facts and any idea you type are sent to Claude.
 
 ## Not built yet
-- Only simple tactics, mate and a few opening principles are named. Pawn structure, king safety, plans and endgame technique are not; such mistakes show as "cause not identified".
-- No Lichess puzzle set and no level-by-level lessons.
+- Plans and piece placement are not named; such mistakes show as "cause not identified".
+- No level-by-level lessons.
+- Library puzzle difficulty is relative to a 1500 puzzle rating, because the app does not sign in to Lichess.
 - One level setting; no separate level per time control, clock-habit or opening-style tracking.
-- Drills check your move but do not play out the opponent's replies.
 - The opponent can lean toward weak themes, but cannot guarantee them. The effect has not been measured.
 - No accounts or sync. Progress stays in one browser; use backup and restore to move it.
 
