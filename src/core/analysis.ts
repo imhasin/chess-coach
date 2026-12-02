@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
 import { applyUci, phaseOf } from './chess';
 import { assessMove, winChance, POLICY } from './verdict';
+import { timePressureFinding } from './classify';
 import type { Engine, HumanModel, MoveAssessment } from './types';
 import type { Game } from './games';
 
@@ -30,6 +31,14 @@ export interface AnalyseOptions {
   /** a stronger engine for the deep check of suspected mistakes (defaults to the screening engine) */
   deep?: Engine;
 }
+
+/** Seconds on your clock when you started thinking about ply i (your clock after your previous move). */
+export function clockBefore(game: Pick<Game, 'clocks' | 'base'>, i: number): number | null {
+  const c = i >= 2 ? game.clocks?.[i - 2] : game.base;
+  return typeof c === 'number' && Number.isFinite(c) ? c : null;
+}
+/** Under this many seconds counts as time trouble: a tenth of the starting time, between 10 and 60 seconds. */
+export const pressureLimit = (game: Pick<Game, 'base'>) => Math.min(60, Math.max(10, (game.base ?? 300) / 10));
 
 /** Fast pass over every position, then a deep look only where winning chances dropped. */
 export async function analyseGame(engine: Engine, human: HumanModel, game: Game, o: AnalyseOptions): Promise<GameReport> {
@@ -65,6 +74,8 @@ export async function analyseGame(engine: Engine, human: HumanModel, game: Game,
       level: o.level, depth: o.deepDepth ?? 14, priorSan: plies.slice(0, i).map((p) => p.san),
     });
     // The deeper search has the final word.
+    const left = clockBefore(game, i);
+    if (left !== null && left <= pressureLimit(game)) a.findings.push(timePressureFinding(left));
     if (a.loss >= POLICY.mistakeLoss) mistakes.push({ ...a, id: `${game.id}:${i}`, gameId: game.id, ply: i, playedAt: game.playedAt });
   }
   const evals = wins.map((w, i) => Math.round(i % 2 === 0 ? w : 100 - w));

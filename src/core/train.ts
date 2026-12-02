@@ -156,6 +156,14 @@ export const CONCEPT_TIPS: Record<Concept, string> = {
   missed_material: 'Before a quiet move, look for captures and threats that win material.',
   allowed_pin: 'Notice pieces lined up with your king or queen; a bishop or rook can pin them.',
   opening_principle: 'In the opening: develop knights and bishops, control the centre, castle early, and avoid moving the same piece twice.',
+  ignored_threat: "After every opponent move, ask what it threatens before you look at your own plans.",
+  deep_tactic: 'When the position is sharp, follow forcing lines two or three moves deeper before deciding.',
+  king_safety: 'Keep the pawns in front of your castled king where they are unless you have a clear reason, and watch for open lines to your king.',
+  pawn_structure: 'Pawn moves cannot be taken back. Before a pawn move or capture, check whether it leaves doubled or isolated pawns.',
+  passed_pawn: 'Passed pawns must be pushed, and enemy passed pawns must be blocked, ideally by a piece directly in front.',
+  endgame_technique: 'In endgames the king becomes a fighting piece: bring it towards the centre and the pawns.',
+  bad_trade: 'Before trading into an endgame, compare the pawns and king positions. Only trade when the endgame is good for you.',
+  time_pressure: 'Spend less time early so you are not short later; in time trouble, play safe moves that keep pieces protected.',
   positional: 'No simple tactic explains this one. Compare the better move with yours and ask what it improves: piece activity, king safety or pawn structure.',
 };
 

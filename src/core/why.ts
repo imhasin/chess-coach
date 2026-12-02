@@ -1,6 +1,6 @@
 import { Chess, type Square } from 'chess.js';
 import { applyUci, exchangeGain, NAME, VALUE } from './chess';
-import { passTurn } from './idea';
+import { passTurn } from './chess';
 import type { Color } from './types';
 
 const CENTRE: Square[] = ['d4', 'e4', 'd5', 'e5'];

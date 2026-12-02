@@ -58,3 +58,15 @@ export function exchangeGain(game: Chess, square: Square): number {
   game.undo();
   return Math.max(0, gained - reply);
 }
+
+/** The same position with the other side to move (a "pass"), or null when that is illegal. */
+export function passTurn(fen: string): Chess | null {
+  const parts = fen.split(' ');
+  parts[1] = parts[1] === 'w' ? 'b' : 'w';
+  parts[3] = '-';
+  try {
+    // Passing is meaningless when the side to move is in check.
+    if (new Chess(fen).inCheck()) return null;
+    return new Chess(parts.join(' '));
+  } catch { return null; }
+}

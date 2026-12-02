@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
 import { applyUci, lineToSan, phaseOf } from './chess';
 import { detect } from './detectors';
+import { classifyMore } from './classify';
 import type { Engine, EngineLine, HumanModel, MoveAssessment, VerdictKind } from './types';
 
 /** Tunable cut-offs. Probabilities are 0-1, losses are win-chance points. */
@@ -76,6 +77,10 @@ export async function assessMove(
   const findings = delivered ? [] : detect({ fenBefore, moveUci, reply, best, priorSan: opts.priorSan })
     // Tactical claims are only made when the move actually cost something.
     .filter((f) => f.concept === 'opening_principle' || loss >= POLICY.soundLoss);
+  if (!delivered && loss >= POLICY.soundLoss) {
+    const tactical = findings.filter((f) => f.concept !== 'opening_principle');
+    findings.push(...classifyMore({ fenBefore, moveUci, reply, best, tactical, loss }));
+  }
   if (loss >= POLICY.mistakeLoss && !findings.some((f) => f.concept !== 'opening_principle')) {
     findings.unshift({ concept: 'positional', text: 'the engine rates this clearly worse, but no simple tactical cause was identified' });
   }

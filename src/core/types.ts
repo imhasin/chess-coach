@@ -16,7 +16,9 @@ export interface HumanModel {
 
 export type Concept =
   | 'allowed_mate' | 'missed_mate' | 'hanging_piece' | 'allowed_fork' | 'missed_fork'
-  | 'lost_material' | 'missed_material' | 'allowed_pin' | 'opening_principle' | 'positional';
+  | 'lost_material' | 'missed_material' | 'allowed_pin' | 'opening_principle'
+  | 'ignored_threat' | 'deep_tactic' | 'king_safety' | 'pawn_structure' | 'passed_pawn'
+  | 'endgame_technique' | 'bad_trade' | 'time_pressure' | 'positional';
 
 export const CONCEPT_LABELS: Record<Concept, string> = {
   allowed_mate: 'Allowing checkmate',
@@ -28,6 +30,14 @@ export const CONCEPT_LABELS: Record<Concept, string> = {
   missed_material: 'Missing chances to win material',
   allowed_pin: 'Walking into pins',
   opening_principle: 'Opening principles',
+  ignored_threat: "Missing your opponent's threats",
+  deep_tactic: 'Longer combinations',
+  king_safety: 'King safety',
+  pawn_structure: 'Pawn structure',
+  passed_pawn: 'Passed pawns',
+  endgame_technique: 'Endgame technique',
+  bad_trade: 'Trading into bad endgames',
+  time_pressure: 'Time trouble',
   positional: 'Plans and piece placement (cause not identified)',
 };
 

@@ -1,5 +1,5 @@
 import { Chess, type Square, type PieceSymbol } from 'chess.js';
-import { applyUci, exchangeGain, NAME, other } from './chess';
+import { applyUci, exchangeGain, NAME, other, passTurn } from './chess';
 import { POLICY } from './verdict';
 import type { Color, MoveAssessment } from './types';
 
@@ -12,17 +12,7 @@ export interface IdeaVerdict { tone: 'good' | 'partly' | 'flawed'; points: strin
 const CENTRE = new Set(['d4', 'e4', 'd5', 'e5']);
 const name = (t: PieceSymbol) => NAME[t];
 
-/** The same position with the other side to move (a "pass"), or null when that is illegal. */
-export function passTurn(fen: string): Chess | null {
-  const parts = fen.split(' ');
-  parts[1] = parts[1] === 'w' ? 'b' : 'w';
-  parts[3] = '-';
-  try {
-    // Passing is meaningless when the side to move is in check.
-    if (new Chess(fen).inCheck()) return null;
-    return new Chess(parts.join(' '));
-  } catch { return null; }
-}
+export { passTurn } from './chess';
 
 /** Pieces of `color` that the side to move in `g` can win material against (static exchange). */
 function danger(g: Chess, square: Square) { return exchangeGain(g, square); }
