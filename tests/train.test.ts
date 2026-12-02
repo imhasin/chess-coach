@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { Chess } from 'chess.js';
-import { acceptedMoves, teachMove, openingGroups, buildOpeningLines, puzzleList, hasClearBest } from '../src/core/train';
+import { acceptedMoves, teachMove, openingGroups, puzzleList, hasClearBest } from '../src/core/train';
 import { moveAccuracy, analysed, overview, phaseStats, errorTiming, conversion, timePressure, vsOpponents, highlights, accuracyHistory } from '../src/core/stats';
 import type { Game } from '../src/core/games';
 import type { GameReport } from '../src/core/analysis';
-import type { Engine, EngineLine } from '../src/core/types';
+import type { EngineLine } from '../src/core/types';
 
 const line = (move: string, cp: number): EngineLine => ({ move, cp, pv: [move], depth: 10 });
 const game = (id: string, over: Partial<Game> = {}): Game => ({ id, source: 'chesscom', playedAt: Number(id.replace(/\D/g, '')) || 1, color: 'w', result: 'win', timeClass: 'blitz', opponent: 'x', moves: ['e2e4', 'e7e5', 'g1f3', 'b8c6'], ...over });
@@ -35,17 +34,6 @@ describe('opening drills', () => {
   it('groups by opening and colour and finds the shared start', () => {
     const [w] = openingGroups(games);
     expect(w).toMatchObject({ name: 'Italian Game', color: 'w', games: 3, root: ['e2e4', 'e7e5', 'g1f3', 'b8c6'] });
-  });
-  it('builds human lines from likely replies and engine lines from best moves', async () => {
-    const engine: Engine = { analyse: async (fen) => { const ms = new Chess(fen).moves({ verbose: true }).slice(0, 2); return ms.map((m, i) => line(m.from + m.to + (m.promotion ?? ''), 50 - i * 5)); } };
-    const human = { predict: async (fen: string) => { const ms = new Chess(fen).moves({ verbose: true }); return new Map(ms.slice(0, 3).map((m, i) => [m.from + m.to, [0.6, 0.3, 0.1][i]])); } };
-    const group = { name: 'Test', color: 'w' as const, games: 3, score: 50, root: ['e2e4', 'e7e5'], rootSan: ['e4', 'e5'] };
-    const lines = await buildOpeningLines(engine, human, group, { level: 1200, mode: 'engine', plies: 4, humanLines: 2, engineLines: 2 });
-    const human2 = lines.filter((l) => l.kind === 'human');
-    expect(human2).toHaveLength(2);
-    expect(human2[0].probability).toBeGreaterThan(human2[1].probability);
-    expect(human2.every((l) => l.moves.length === 6 && l.start === 2)).toBe(true);
-    expect(lines.filter((l) => l.kind === 'engine').length).toBeGreaterThan(0);
   });
 });
 

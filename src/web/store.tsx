@@ -8,8 +8,9 @@ import type { Card } from '../core/openings';
 import type { Schedule } from '../core/drills';
 import type { FactPacket } from '../core/explain';
 import type { SiteRating } from '../core/games';
-import type { DrillMode, OpeningLine, DrillLine } from '../core/train';
+import type { DrillMode, DrillLine } from '../core/train';
 import type { EngineChoice, HumanChoice } from './engines';
+import type { Suggestion } from '../core/suggest';
 
 export type Site = 'chesscom' | 'lichess';
 export interface Settings {
@@ -25,10 +26,12 @@ export interface Data {
   settings: Settings;
   /** how the level was last chosen from imported games */
   profile?: LevelChoice & { phases?: Partial<Record<'opening' | 'middlegame' | 'endgame', { level: number; positions: number }>>; site?: { site: Site; user: string; ratings: SiteRating[] } };
-  /** built opening drill lines, by opening, colour, drill mode and level */
-  openingLines?: Record<string, OpeningLine[]>;
   /** built opening drills (best-move and human-opponent lines), by drill id and level */
   openingDrills?: Record<string, DrillLine>;
+  /** ranked openings to learn, for one level and amount of games */
+  suggestions?: { key: string; at: number; list: Suggestion[] };
+  /** puzzle library results; seen keeps the last 500 puzzle ids so they are not repeated */
+  library?: { solved: number; failed: number; seen: string[] };
   games: Game[];
   reports: GameReport[];
   repertoire: Card[];
@@ -37,6 +40,8 @@ export interface Data {
 }
 const EMPTY: Data = { settings: { level: 1200, chesscom: '', lichess: '', useClaude: true, site: 'chesscom', engine: 'auto', human: 'auto', drillMode: 'human' }, games: [], reports: [], repertoire: [], schedule: {}, disagreements: [] };
 const KEY = 'chess-coach-v1';
+/** Drops data from features that no longer exist. */
+const withoutLegacy = (d: (Partial<Data> & { openingLines?: unknown }) | undefined) => { if (!d) return d; const { openingLines: _old, ...rest } = d; return rest; };
 
 interface Store { data: Data; update(fn: (d: Data) => Partial<Data>): void; replace(d: Partial<Data>): void; wipe(): Promise<void>; saveError: string }
 const Ctx = createContext<Store>(null!);
@@ -46,7 +51,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<Data | null>(null);
   const [saveError, setSaveError] = useState('');
   const loaded = useRef(false);
-  useEffect(() => { get(KEY).then((d) => { loaded.current = true; setData({ ...EMPTY, ...d, settings: { ...EMPTY.settings, ...(d?.settings ?? {}) } }); }).catch(() => { setSaveError('Browser storage is unavailable, so nothing will be saved.'); setData(EMPTY); }); }, []);
+  useEffect(() => { get(KEY).then((d) => { loaded.current = true; setData({ ...EMPTY, ...withoutLegacy(d), settings: { ...EMPTY.settings, ...(d?.settings ?? {}) } }); }).catch(() => { setSaveError('Browser storage is unavailable, so nothing will be saved.'); setData(EMPTY); }); }, []);
   // Saving copies everything, which grows with each analysed game, so saves are
   // spaced out (at most one every 3 seconds) and flushed when the tab is hidden or closed.
   const latest = useRef<Data | null>(null);

@@ -1,7 +1,6 @@
 import { createEmptyCard, fsrs, Rating, type Card as FsrsCard } from 'ts-fsrs';
 import type { Concept } from './types';
 import type { Mistake } from './analysis';
-import type { Card } from './openings';
 
 export interface Drill {
   id: string;
@@ -24,13 +23,6 @@ export const mistakeDrill = (m: Mistake): Drill => ({
   concepts: m.findings.map((f) => f.concept),
   // Mistakes your peers avoid come first; very hard positions come last.
   weight: m.verdict === 'habit' ? 3 : m.verdict === 'next_step' ? 2 : 0.5,
-});
-
-export const openingDrill = (c: Card): Drill => ({
-  id: `o:${c.id}`, kind: 'opening', fen: c.fen, answers: [c.uci],
-  title: 'Play your repertoire move',
-  context: c.path.length ? `After ${c.path.map((s, i) => (i % 2 ? s : `${i / 2 + 1}. ${s}`)).join(' ')}` : 'The first move',
-  concepts: [], weight: c.priority,
 });
 
 /** Due reviews first (oldest due first), then new drills by importance. */

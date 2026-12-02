@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "A free chess coach that runs in the browser",
   "scripts": {
-    "setup": "node scripts/copy-assets.mjs",
+    "setup": "node scripts/copy-assets.mjs && node scripts/build-openings.mjs",
     "predev": "npm run setup",
     "dev": "vite",
     "prebuild": "npm run setup",

@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { applyUci, lineToSan, positionKey } from './chess';
+import { applyUci, lineToSan } from './chess';
 import { winChance, POLICY } from './verdict';
 import type { Color, Concept, Engine, EngineLine, HumanModel } from './types';
 import type { Game } from './games';
@@ -26,7 +26,11 @@ export function teachMove(lines: EngineLine[], mode: DrillMode, natural?: Map<st
 
 // ---------- Opening drills ----------
 
-export interface OpeningGroup { name: string; color: Color; games: number; score: number; root: string[]; rootSan: string[] }
+export interface OpeningGroup {
+  name: string; color: Color; games: number; score: number; root: string[]; rootSan: string[];
+  /** a new opening to learn: the root is played as given, and your games only count if they start with it */
+  forced?: boolean;
+}
 
 /** The openings you play, with the moves that usually start them in your games. */
 export function openingGroups(games: Game[], minGames = 2): OpeningGroup[] {
@@ -54,94 +58,6 @@ export function openingGroups(games: Game[], minGames = 2): OpeningGroup[] {
     out.push({ name, color, games: list.length, score: Math.round((100 * pts) / list.length), root, rootSan: lineToSan(new Chess().fen(), root, 20) });
   }
   return out.sort((a, b) => b.games - a.games);
-}
-
-export interface OpeningLine {
-  id: string; kind: 'human' | 'engine'; color: Color; opening: string;
-  /** full line from the starting position, in UCI */
-  moves: string[];
-  /** index of the first move the drill asks for (moves before it are played automatically) */
-  start: number;
-  /** chance a game reaches the end of this line, for human lines */
-  probability: number;
-}
-
-export interface LineOptions {
-  level: number; mode: DrillMode; humanLines?: number; engineLines?: number; plies?: number; depth?: number;
-  /** a reply needs at least this share of players to get its own line */
-  minShare?: number;
-  onProgress?: (done: number, total: number) => void;
-}
-
-/**
- * Most played lines first: replies follow what players at your level play
- * (Maia-3), your moves follow the drill mode. Then a few lines where both sides
- * play Stockfish's best moves.
- */
-export async function buildOpeningLines(engine: Engine, human: HumanModel, group: OpeningGroup, o: LineOptions): Promise<OpeningLine[]> {
-  const plies = o.plies ?? 12, depth = o.depth ?? 16, minShare = o.minShare ?? 0.12;
-  const wanted = (o.humanLines ?? 3) + (o.engineLines ?? 2);
-  let done = 0;
-  const tick = () => o.onProgress?.(++done, wanted * plies);
-  const end = group.root.length + plies;
-  const yours = (fen: string) => new Chess(fen).turn() === group.color;
-  const fenAfter = (moves: string[]) => { const g = new Chess(); for (const m of moves) if (!applyUci(g, m)) return null; return g; };
-
-  const userMove = new Map<string, string | undefined>();
-  async function pickYours(fen: string, mode: DrillMode) {
-    const key = `${mode}|${positionKey(fen)}`;
-    if (!userMove.has(key)) {
-      const lines = await engine.analyse(fen, { depth, multipv: 4 });
-      userMove.set(key, teachMove(lines, mode, mode === 'human' ? await human.predict(fen, o.level + POLICY.targetStep) : undefined));
-      tick();
-    }
-    return userMove.get(key);
-  }
-
-  // Human lines: best-first by how likely the opponent's replies are.
-  const complete: OpeningLine[] = [];
-  const frontier: { moves: string[]; p: number }[] = [{ moves: group.root, p: 1 }];
-  while (frontier.length && complete.length < (o.humanLines ?? 3)) {
-    frontier.sort((a, b) => b.p - a.p);
-    const cur = frontier.shift()!;
-    const g = fenAfter(cur.moves);
-    if (!g) continue;
-    if (cur.moves.length >= end || g.isGameOver()) {
-      complete.push({ id: `${group.color}|${group.name}|h|${cur.moves.join('')}`, kind: 'human', color: group.color, opening: group.name, moves: cur.moves, start: group.root.length, probability: cur.p });
-      continue;
-    }
-    const fen = g.fen();
-    if (yours(fen)) {
-      const m = await pickYours(fen, o.mode);
-      if (m) frontier.push({ moves: [...cur.moves, m], p: cur.p });
-    } else {
-      const probs = [...(await human.predict(fen, o.level))].sort((a, b) => b[1] - a[1]);
-      tick();
-      const replies = probs.filter(([, p], i) => i === 0 || p >= minShare).slice(0, 3);
-      for (const [m, p] of replies) frontier.push({ moves: [...cur.moves, m], p: cur.p * p });
-    }
-  }
-
-  // Engine lines: best play by both sides, then the second-best reply at the first branch point.
-  const engineLines: OpeningLine[] = [];
-  for (let variant = 0; variant < (o.engineLines ?? 2); variant++) {
-    const moves = [...group.root];
-    let branched = variant === 0;
-    while (moves.length < end) {
-      const g = fenAfter(moves);
-      if (!g || g.isGameOver()) break;
-      const lines = await engine.analyse(g.fen(), { depth, multipv: 2 });
-      tick();
-      if (!lines.length) break;
-      let move = lines[0].move;
-      if (!branched && !yours(g.fen()) && lines[1] && winChance(lines[0]) - winChance(lines[1]) <= POLICY.soundLoss) { move = lines[1].move; branched = true; }
-      moves.push(move);
-    }
-    if (!branched) continue;
-    const id = `${group.color}|${group.name}|e|${moves.join('')}`;
-    if (!engineLines.some((l) => l.id === id)) engineLines.push({ id, kind: 'engine', color: group.color, opening: group.name, moves, start: group.root.length, probability: 0 });
-  }
-  return [...complete, ...engineLines];
 }
 
 // ---------- Puzzles from your mistakes ----------
@@ -207,8 +123,9 @@ const GAME_WEIGHT = 8;
  * face, counting your games and filling gaps with what players at your level play.
  */
 export async function facedLines(games: Game[], group: OpeningGroup, human: HumanModel, level: number, o: { plies?: number; maxLines?: number; minShare?: number } = {}): Promise<FacedLine[]> {
-  const plies = o.plies ?? 12, maxLines = o.maxLines ?? 8, minShare = o.minShare ?? 0.08;
-  const mine = games.filter((g) => g.opening === group.name && g.color === group.color && g.source !== 'coach');
+  const plies = Math.max(o.plies ?? 12, group.forced ? group.root.length + 6 : 0), maxLines = o.maxLines ?? 8, minShare = o.minShare ?? 0.08;
+  const mine = games.filter((g) => g.color === group.color && g.source !== 'coach'
+    && (group.forced ? group.root.every((u, i) => g.moves[i] === u) : g.opening === group.name));
   const out: FacedLine[] = [];
   const frontier: { moves: string[]; p: number; seen: number }[] = [{ moves: [], p: 1, seen: mine.length }];
   while (frontier.length && out.length < maxLines) {
@@ -220,6 +137,11 @@ export async function facedLines(games: Game[], group: OpeningGroup, human: Huma
     if (cur.moves.length >= plies || g.isGameOver()) {
       const san = lineToSan(new Chess().fen(), cur.moves, 40);
       out.push({ id: `${group.color}|${group.name}|${cur.moves.join('')}`, color: group.color, opening: group.name, moves: cur.moves, san, share: cur.p, games: cur.seen });
+      continue;
+    }
+    if (group.forced && cur.moves.length < group.root.length) {
+      const u = group.root[cur.moves.length];
+      frontier.push({ moves: [...cur.moves, u], p: cur.p, seen: following.filter((x) => x.moves[cur.moves.length] === u).length });
       continue;
     }
     const counts = new Map<string, number>();

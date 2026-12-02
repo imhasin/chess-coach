@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
-import { applyUci, toUci } from '../../core/chess';
+import { applyUci } from '../../core/chess';
 import { assessMove } from '../../core/verdict';
 import { chooseBotMove } from '../../core/bot';
 import { VERDICT_TITLE, templateComment, validateReview } from '../../core/explain';

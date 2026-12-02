@@ -10,6 +10,9 @@ import { PuzzleTrainer, DrillTrainer } from '../Trainers';
 import { canSpeak } from '../voice';
 import { playEngine, bestHuman } from '../engines';
 import { Waiting } from '../Waiting';
+import { NewOpenings } from './NewOpenings';
+import { Endgames } from './Endgames';
+import { Library } from './Library';
 
 // Quick reviews are your mistakes only; openings are trained as whole lines on the openings page.
 export const allDrills = (d: Data): Drill[] => allMistakes(d.reports).map(mistakeDrill);
@@ -17,12 +20,13 @@ const MODE_HELP: Record<DrillMode, string> = {
   human: 'Any sound move counts, and you learn the moves strong human players actually choose. Best for practical play.',
   engine: "Only Stockfish's top moves count (within 2 points of winning chances). Best for learning precise lines.",
 };
-const lineKey = (g: OpeningGroup, mode: DrillMode, level: number) => `${g.color}|${g.name}|${mode}|${Math.round(level / 100) * 100}`;
+const TABS = [['puzzles', 'My puzzles'], ['library', 'Puzzle library'], ['openings', 'My openings'], ['new', 'New openings'], ['endgames', 'Endgames'], ['review', 'Due reviews']] as const;
+const NEEDS_GAMES = new Set(['puzzles', 'openings']);
 
 export function Drills({ start }: { start?: string }) {
   const { data, update } = useStore();
   const { go } = useNav();
-  const [view, setView] = useState<string>(start === 'openings' || start === 'review' ? start : 'puzzles');
+  const [view, setView] = useState<string>(start && TABS.some(([k]) => k === start) ? start : 'puzzles');
   const mode: DrillMode = data.settings.drillMode ?? 'human';
   const setMode = (m: DrillMode) => update((d) => ({ settings: { ...d.settings, drillMode: m } }));
   const hasGames = data.games.some((g) => g.source !== 'coach');
@@ -40,12 +44,15 @@ export function Drills({ start }: { start?: string }) {
         </div>
         <p className="muted">{MODE_HELP[mode]}</p></>}
         <div className="tabs" role="tablist">
-          {[['puzzles', 'My puzzles'], ['openings', 'My openings'], ['review', 'Due reviews']].map(([k, label]) => <button key={k} role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{label}</button>)}
+          {TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{label}</button>)}
         </div>
       </header>
-      {!hasGames && <section className="empty"><p>Drills are built from your own games.</p><button className="primary" onClick={() => go('Games')}>Import my games</button></section>}
+      {!hasGames && NEEDS_GAMES.has(view) && <section className="empty"><p>Drills are built from your own games.</p><button className="primary" onClick={() => go('Games')}>Import my games</button></section>}
       {hasGames && view === 'puzzles' && <Puzzles mode={mode} />}
       {hasGames && view === 'openings' && <Openings />}
+      {view === 'library' && <Library />}
+      {view === 'new' && <NewOpenings />}
+      {view === 'endgames' && <Endgames />}
       {view === 'review' && <Review />}
     </div>
   );
@@ -107,7 +114,7 @@ function Puzzles({ mode }: { mode: DrillMode }) {
 }
 
 function Openings() {
-  const { data, update } = useStore();
+  const { data } = useStore();
   const groups = useMemo(() => openingGroups(data.games), [data.games]);
   const [open, setOpen] = useState<OpeningGroup | null>(null);
   if (open) return <OpeningPage group={open} onBack={() => setOpen(null)} />;
@@ -141,7 +148,7 @@ const numberedSan = (san: string[]) => san.map((s, i) => (i % 2 ? s : `${i / 2 +
 const drillKey = (lineId: string, kind: 'engine' | 'human', level: number) => `${lineId}|${kind}|${Math.round(level / 100) * 100}`;
 
 /** One opening: the lines you face, ranked, each with two kinds of drill. */
-function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: () => void }) {
+export function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: () => void }) {
   const { data, update } = useStore();
   const level = data.settings.level;
   const [lines, setLines] = useState<FacedLine[] | null>(null);
@@ -186,9 +193,11 @@ function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: () => voi
   const total = lines?.reduce((s, l) => s + l.share, 0) ?? 1;
   return (
     <section className="opening-page">
-      <div className="row"><button onClick={onBack}>All openings</button></div>
+      <div className="row"><button onClick={onBack}>Back</button></div>
       <h2>{group.name} as {group.color === 'w' ? 'White' : 'Black'}</h2>
-      <p className="lede">{group.games} of your games, {group.score}% score. These are the lines you face most, from move 1: counted in your games and filled in with what players near {level} play (Maia-3).</p>
+      {group.forced
+        ? <p className="lede">A new opening for you. These are the lines players near {level} are most likely to play against it (Maia-3), plus any of your games that started this way.</p>
+        : <p className="lede">{group.games} of your games, {group.score}% score. These are the lines you face most, from move 1: counted in your games and filled in with what players near {level} play (Maia-3).</p>}
       <div className="row">
         <span className="muted">Voice explanations</span>
         {canSpeak() ? <button aria-pressed={!!data.settings.voice} className={data.settings.voice ? 'toggle on' : 'toggle'} onClick={() => update((d) => ({ settings: { ...d.settings, voice: !d.settings.voice } }))}>{data.settings.voice ? 'Voice coach on' : 'Voice coach off'}</button> : <span className="muted">not available in this browser</span>}
@@ -197,7 +206,7 @@ function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: () => voi
       {!lines && !error && <Waiting label="Finding the lines you face…" estimateMs={4000} />}
       {lines && (
         <div className="table-wrap"><table className="list faced">
-          <thead><tr><th>Line</th><th>How often you face it (among these lines)</th><th className="num">Your games that went this way</th><th>Drill</th></tr></thead>
+          <thead><tr><th>Line</th><th>How often you face it (among these lines)</th>{!group.forced && <th className="num">Your games that went this way</th>}<th>Drill</th></tr></thead>
           <tbody>{lines.map((l) => {
             const share = l.share / (total || 1);
             const kEngine = drillKey(l.id, 'engine', level), kHuman = drillKey(l.id, 'human', level);
@@ -205,7 +214,7 @@ function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: () => voi
               <tr key={l.id}>
                 <td className="line-san">{numberedSan(l.san)}</td>
                 <td><span className="share"><span className="share-bar" style={{ width: `${Math.max(2, share * 100)}%` }} /></span> {Math.max(1, Math.round(share * 100))}%</td>
-                <td className="num">{l.games}</td>
+                {!group.forced && <td className="num">{l.games}</td>}
                 <td className="drill-buttons">
                   {building && (building.key === kEngine || building.key === kHuman)
                     ? <Waiting label="Preparing the line with explanations…" value={building.d} max={building.t} />

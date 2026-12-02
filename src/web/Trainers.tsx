@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import { applyUci, lineToSan } from '../core/chess';
 import { winChance, POLICY } from '../core/verdict';
-import { acceptedMoves, teachMove, hasClearBest, CONCEPT_TIPS, type DrillMode, type OpeningLine, type PuzzleItem, type DrillLine, type DrillPly } from '../core/train';
+import { acceptedMoves, teachMove, hasClearBest, CONCEPT_TIPS, type DrillMode, type PuzzleItem, type DrillLine, type DrillPly } from '../core/train';
 import { speak, stopSpeaking } from './voice';
 import { CONCEPT_LABELS, type Color, type EngineLine } from '../core/types';
 import { Board } from './Board';
@@ -123,54 +123,6 @@ export function PuzzleTrainer({ item, mode, level, onDone }: { item: PuzzleItem;
             {m.betterSan.length > 0 && <p className="muted">Better in the game: {m.betterSan.join(' or ')}.</p>}
           </div>
         )}
-      </div>
-    </div>
-  );
-}
-
-/** Plays through one opening line: the board makes the other side's moves, you make yours. */
-export function LineTrainer({ line, index, total, onDone }: { line: OpeningLine; index: number; total: number; onDone: (o: Outcome) => void }) {
-  const [ply, setPly] = useState(line.start);
-  const [mistakes, setMistakes] = useState(0);
-  const [wrong, setWrong] = useState(0);
-  const [message, setMessage] = useState('');
-  const [flash, setFlash] = useState<string>();
-  const top = useScrollIntoView();
-  const board = (n: number) => { const g = new Chess(); for (const u of line.moves.slice(0, n)) applyUci(g, u); return g; };
-  const g = board(ply);
-  const fen = g.fen();
-  const yours = g.turn() === line.color;
-  const finished = ply >= line.moves.length;
-  const san = lineToSan(new Chess().fen(), line.moves, 40);
-
-  // The other side's moves are played automatically.
-  useEffect(() => {
-    if (finished || yours) return;
-    const t = setTimeout(() => setPly((p) => p + 1), ply === line.start ? 500 : 450);
-    return () => clearTimeout(t);
-  }, [ply, yours, finished]);
-
-  function attempt(uci: string) {
-    if (!yours || finished) return;
-    const expected = line.moves[ply];
-    if (uci === expected) { setWrong(0); setMessage(''); setFlash(undefined); setPly(ply + 1); return; }
-    setMistakes((x) => x + 1); setWrong((w) => w + 1);
-    setFlash(uci);
-    setMessage(wrong >= 1 ? `The line continues ${san[ply]}.` : 'Not this line. Try again.');
-    setTimeout(() => setFlash(undefined), 600);
-  }
-  const shown = flash ? (() => { const x = new Chess(fen); applyUci(x, flash); return x.fen(); })() : fen;
-  const numbered = san.map((s, i) => (i % 2 ? s : `${i / 2 + 1}. ${s}`));
-  return (
-    <div className="trainer" ref={top}>
-      <Board fen={shown} orientation={line.color} interactive={yours && !finished && !flash} lastMove={ply > 0 ? line.moves[ply - 1] : undefined} onMove={attempt}
-        arrows={wrong >= 2 && !finished ? [{ uci: line.moves[ply], brush: 'green' }] : []} />
-      <div className="trainer-panel">
-        <p className="eyebrowless">Line {index + 1} of {total}: {line.kind === 'human' ? `most played${line.probability ? ` (about ${Math.max(1, Math.round(line.probability * 100))}% of games at your level)` : ''}` : 'engine best play'}</p>
-        <h2>{line.opening}</h2>
-        <p className="moves line-moves">{numbered.map((s, i) => <span key={i} className={i < ply ? 'played' : i === ply ? 'next' : 'todo'}>{i < ply || finished ? s : i === ply ? '?' : '…'} </span>)}</p>
-        <p role="status">{finished ? (mistakes ? `Line complete with ${mistakes} slip${mistakes > 1 ? 's' : ''}.` : 'Line complete, no slips.') : yours ? message || 'Your move.' : 'Opponent to move…'}</p>
-        {finished && <button className="primary" onClick={() => onDone(mistakes > 2 ? 'again' : mistakes ? 'hard' : 'good')}>{index + 1 < total ? 'Next line' : 'Finish'}</button>}
       </div>
     </div>
   );

@@ -2,7 +2,7 @@
 export const MAX_BACKUP_BYTES = 200 * 1024 * 1024;
 export const MAX_PGN_BYTES = 100 * 1024 * 1024;
 
-const KNOWN = ['settings', 'profile', 'games', 'reports', 'repertoire', 'schedule', 'disagreements', 'openingLines', 'openingDrills'] as const;
+const KNOWN = ['settings', 'profile', 'games', 'reports', 'repertoire', 'schedule', 'disagreements', 'openingDrills', 'suggestions', 'endgames', 'library'] as const;
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /**
