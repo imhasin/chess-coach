@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { get, set } from 'idb-keyval';
 import { Chess } from 'chess.js';
-import { THEMES, DIFFICULTIES, difficultyFor, parseLichessPuzzle, checkPuzzleMove, themesFor, trainingUrl, type Difficulty, type LibraryPuzzle } from '../../core/library';
+import { THEMES, themeName, DIFFICULTIES, difficultyFor, parseLichessPuzzle, checkPuzzleMove, themesFor, trainingUrl, type Difficulty, type LibraryPuzzle } from '../../core/library';
 import { weaknesses } from '../../core/playerModel';
 import { applyUci } from '../../core/chess';
 import { explainMove } from '../../core/why';
@@ -87,7 +87,7 @@ export function Library() {
       </>
     );
   }
-  const chip = (t: string) => <button key={t} className={theme === t ? 'chip on' : 'chip'} onClick={() => setTheme(t)}>{THEMES[t] ?? t}</button>;
+  const chip = (t: string) => <button key={t} className={theme === t ? 'chip on' : 'chip'} onClick={() => setTheme(t)}>{themeName(t)}</button>;
   return (
     <section>
       <p className="lede">Millions of puzzles from real games, from the free Lichess puzzle database. Pick a theme, or start with the ones picked from your mistakes.</p>
@@ -165,7 +165,7 @@ function LibraryTrainer({ puzzle, voice, onResult, onNext, loadingNext }: { puzz
       <Board fen={shown} orientation={me} interactive={state === 'try'} lastMove={lastMove} onMove={attempt} arrows={hint ? [{ uci: hint, brush: 'green' }] : []} />
       <div className="trainer-panel">
         <h2>Puzzle {puzzle.rating}</h2>
-        <p className="muted">{puzzle.themes.map((t) => THEMES[t] ?? t).join(', ')}</p>
+        <p className="muted">{puzzle.themes.map(themeName).join(', ')}</p>
         <p role="status" className={state === 'solved' ? 'good' : ''}>{message}</p>
         {why.length > 0 && <div className="why">{why.map((w) => <p key={w}>{w}</p>)}</div>}
         <div className="row">

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import { ENDGAMES, parseTablebase, judgeEndgameMove, defence, randomPosition, rng, drillFinished, endgameProfile, endgamePlan, moveOutcome } from '../src/core/endgames';
-import { parseLichessPuzzle, checkPuzzleMove, difficultyFor, themesFor, CONCEPT_THEMES, trainingUrl } from '../src/core/library';
+import { themeName, parseLichessPuzzle, checkPuzzleMove, difficultyFor, themesFor, CONCEPT_THEMES, trainingUrl } from '../src/core/library';
 import { CONCEPT_LABELS } from '../src/core/types';
 
 // Shape of a real answer (KPK, white king on the sixth): Kd6 and Kf6 win, Kd5 and Kf5 draw.
@@ -98,5 +98,8 @@ describe('puzzle library', () => {
     expect(difficultyFor(900)).toBe('easiest');
     expect(difficultyFor(1500)).toBe('normal');
     expect(trainingUrl('abc"><')).toBeUndefined();
+    expect(themeName('oneMove')).toBe('One move');
+    expect(themeName('discoveredAttack')).toBe('Discovered attacks');
+    expect(themeName('arabianMate')).toBe('Arabian Mate');
   });
 });

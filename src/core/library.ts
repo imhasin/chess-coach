@@ -13,6 +13,10 @@ export const THEMES: Record<string, string> = {
   short: 'Short (1-2 moves)', long: 'Long (3 moves)', veryLong: 'Very long (4+ moves)',
 };
 
+/** A readable name for any Lichess theme, including ones not offered as a choice. */
+export const themeName = (t: string) => THEMES[t] ?? ({ oneMove: 'One move', crushing: 'Crushing', advantage: 'Advantage', equality: 'Equality', mate: 'Checkmate', mateIn4: 'Mate in 4', mateIn5: 'Mate in 5', master: 'Master game', masterVsMaster: 'Masters', superGM: 'Super GM game' } as Record<string, string>)[t]
+  ?? t.replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+
 /** Which library themes train each kind of mistake found in your games. */
 export const CONCEPT_THEMES: Record<Concept, string[]> = {
   allowed_mate: ['mateIn2', 'backRankMate', 'defensiveMove'],
