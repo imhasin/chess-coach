@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import { planCourse, nextStep, courseProgress, type Course, type CourseStep } from '../core/course';
-import { buildDrill, type DrillLine, type FacedLine, type OpeningGroup } from '../core/train';
+import { buildDrill, spokenReason, type DrillLine, type FacedLine, type OpeningGroup } from '../core/train';
+import { openingIndex, identify, type OpeningIndex } from '../core/openingDb';
+import { Reasoning } from './Reasoning';
 import { applyUci } from '../core/chess';
 import { review } from '../core/drills';
 import { analysisPool, bestHuman } from './engines';
@@ -12,7 +14,8 @@ import { DrillTrainer } from './Trainers';
 import { canSpeak, speak, stopSpeaking } from './voice';
 
 export const courseKey = (g: OpeningGroup, level: number) => `${g.color}|${g.name}|${Math.round(level / 100) * 100}`;
-export const drillKey = (lineId: string, kind: 'engine' | 'human', level: number) => `${lineId}|${kind}|${Math.round(level / 100) * 100}`;
+/** Drills are cached per line, kind and level; v2 drills carry grouped reasons. */
+export const drillKey = (lineId: string, kind: 'engine' | 'human', level: number) => `v2|${lineId}|${kind}|${Math.round(level / 100) * 100}`;
 const pct = (p: number) => `${Math.max(1, Math.round(p * 100))}%`;
 
 /** The course card on an opening page: what will be taught, and one button to start or continue. */
@@ -55,8 +58,23 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
   const [drills, setDrills] = useState<Record<string, DrillLine>>({});
   const [building, setBuilding] = useState<Record<string, { d: number; t: number }>>({});
   const [error, setError] = useState('');
+  const [names, setNames] = useState<OpeningIndex | null>(null);
+  // intro: the list of lines; between: a short spoken bridge to the next step; run: the step itself
+  const [stage, setStage] = useState<'intro' | 'between' | 'run'>('intro');
+  const [bridge, setBridge] = useState('');
   const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; stopSpeaking(); }; }, []);
+  useEffect(() => { alive.current = true; openingIndex().then((i) => alive.current && setNames(i), () => {}); return () => { alive.current = false; stopSpeaking(); }; }, []);
+  /** "Scotch Game: Classical Variation" for each line, from the deepest named position it reaches. */
+  const lineName = (l: FacedLine) => {
+    const base = (x: FacedLine) => { const id = names ? identify(names, x.moves) : undefined; return id ? id.entry.name : group.name; };
+    const name = base(l);
+    // Lines that share a name are told apart by the first move where they differ from the others.
+    const twins = course.lines.filter((x) => x !== l && base(x) === name);
+    if (!twins.length) return name;
+    let i = 0;
+    while (i < l.moves.length && twins.some((x) => x.moves.slice(0, i + 1).join() === l.moves.slice(0, i + 1).join())) i++;
+    return i < l.san.length ? `${name}, with ${i % 2 ? `${(i + 1) / 2}...` : `${i / 2 + 1}.`}${l.san[i]}` : name;
+  };
 
   // Build every drill the course needs, in step order, a few at a time on the background engines.
   useEffect(() => {
@@ -67,6 +85,7 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
     const engines = analysisPool().slice(0, 3);
     (async () => {
       const human = await bestHuman();
+      const index = await openingIndex().catch(() => undefined);
       await Promise.all(engines.map(async (engine) => {
         while (queue.length && !cancelled) {
           const { s, kind } = queue.shift()!;
@@ -75,7 +94,7 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
           if (cached) { setDrills((d) => ({ ...d, [k]: cached })); continue; }
           try {
             setBuilding((b) => ({ ...b, [k]: { d: 0, t: 20 } }));
-            const drill = await buildDrill(engine, human, s.line, kind, level, { onProgress: (d, t) => alive.current && setBuilding((b) => ({ ...b, [k]: { d, t } })) });
+            const drill = await buildDrill(engine, human, s.line, kind, level, { names: index, onProgress: (d, t) => alive.current && setBuilding((b) => ({ ...b, [k]: { d, t } })) });
             if (!alive.current) return;
             setDrills((d) => ({ ...d, [k]: drill }));
             update((d) => ({ openingDrills: { ...(d.openingDrills ?? {}), [k]: drill } }));
@@ -90,9 +109,13 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
   function complete(s: CourseStep, outcome?: 'again' | 'hard' | 'good') {
     const next = [...new Set([...done, s.key])];
     setDone(next);
+    // Say what comes next, then carry on by itself.
+    const upcoming = nextStep(course, next);
+    setBridge(bridgeText(s, upcoming, course, lineName, outcome));
+    setStage('between');
     update((d) => ({
       courses: { ...(d.courses ?? {}), [key]: next },
-      ...(outcome && s.kind !== 'watch' ? { schedule: review(d.schedule, `l:${drillKey(s.line.id, s.kind, level)}`, outcome) } : {}),
+      ...(outcome && s.kind !== 'watch' ? { schedule: review(d.schedule, `l:${s.line.id}|${s.kind}`, outcome) } : {}),
     }));
   }
 
@@ -123,14 +146,76 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
   const k = drillKey(step.line.id, kind, level);
   const drill = drills[k];
   const b = building[k];
+  if (stage === 'intro') {
+    const intro = `${n ? "Welcome back. Let's carry on with the" : "Let's learn the"} ${group.name}. These are the ${course.lines.length} main lines players near ${level} play. ${n ? `Next: ${stepName(step, course)}.` : "We'll start with the first one."}`;
+    return (
+      <section className="course">{header}
+        <AutoStep text={intro} voice={voice} seconds={n ? 3 : 6} go="Start" onGo={() => setStage('run')}>
+          <h3>The main lines</h3>
+          <ol className="course-lines">{course.lines.map((l, i) => (
+            <li key={l.id} className={step.line.id === l.id ? 'on' : ''}>
+              <strong>{lineName(l)}</strong> <span className="muted">{pct(l.share / (lines.reduce((s2, x) => s2 + x.share, 0) || 1))} of games</span>
+              <div className="muted line-san">{l.san.slice(0, 10).map((m, j) => (j % 2 ? m : `${j / 2 + 1}. ${m}`)).join(' ')}{l.san.length > 10 ? ' …' : ''}</div>
+              {i === 0 && n === 0 && <span className="muted">First up</span>}
+            </li>
+          ))}</ol>
+        </AutoStep>
+      </section>
+    );
+  }
+  if (stage === 'between') {
+    return (
+      <section className="course">{header}
+        <AutoStep text={bridge} voice={voice} seconds={4} go="Continue" onGo={() => setStage('run')}>
+          <h3>{step.kind === 'watch' ? `Line ${course.lines.indexOf(step.line) + 1}: ${lineName(step.line)}` : stepName(step, course)[0].toUpperCase() + stepName(step, course).slice(1)}</h3>
+        </AutoStep>
+      </section>
+    );
+  }
   return (
     <section className="course">{header}
-      <p className="course-now"><strong>{stepName(step, course)[0].toUpperCase() + stepName(step, course).slice(1)}.</strong> {step.kind === 'watch' ? 'Sit back: the moves play by themselves with the reasons. Pause any time.' : step.kind === 'engine' ? 'Now you play your side. Your opponent replies by itself.' : 'Now your opponent plays like real players at your level, including moves that leave the book.'}</p>
+      <p className="course-now"><strong>Line {course.lines.indexOf(step.line) + 1}: {lineName(step.line)}.</strong> {step.kind === 'watch' ? 'Watch: the moves play by themselves with the reasons. Pause any time.' : step.kind === 'engine' ? 'Your turn: play your side with the best moves. Your opponent replies by itself.' : 'Now your opponent plays like real players at your level, including moves that leave the book.'}</p>
       {error && <p className="error">{error}</p>}
       {!drill && <Waiting label="Preparing the line with explanations…" value={b?.d} max={b?.t} estimateMs={b ? undefined : 8000} />}
       {drill && step.kind === 'watch' && <LessonPlayer key={step.key} drill={drill} voice={voice} onDone={() => complete(step)} />}
-      {drill && step.kind !== 'watch' && <DrillTrainer key={step.key} drill={drill} voice={voice} onDone={(o) => complete(step, o)} />}
+      {drill && step.kind !== 'watch' && <DrillTrainer key={step.key} drill={drill} voice={voice} autoNext onDone={(o) => complete(step, o)} />}
     </section>
+  );
+}
+
+/** The bridge between steps: "Line 1 done. Okay, let's go to line 2: the ..." */
+function bridgeText(prev: CourseStep, next: CourseStep | undefined, c: Course, name: (l: FacedLine) => string, outcome?: string): string {
+  const i = c.lines.indexOf(prev.line) + 1;
+  const praise = outcome === 'good' ? 'Nicely done, no slips.' : outcome === 'hard' ? 'Done, with a slip or two.' : outcome === 'again' ? "Done. That one needs more practice, so it will come back soon." : '';
+  if (!next) return `${praise} That completes the course. All ${c.lines.length} lines will come back for review when they are due.`.trim();
+  const j = c.lines.indexOf(next.line) + 1;
+  if (prev.kind === 'watch') return `Now you play line ${i} yourself. Your opponent's moves play automatically.`;
+  if (next.kind === 'watch') return `${praise} Line ${i} done. Okay, let's go to line ${j}: the ${name(next.line)}.`.trim();
+  if (next.kind === 'human' && prev.kind !== 'human') return `${praise} You have learned all ${c.lines.length} lines. Now let's test them against human replies, starting with line ${j}, the ${name(next.line)}.`.trim();
+  return `${praise} Next, line ${j}, the ${name(next.line)}, against human replies.`.trim();
+}
+
+/** Shows a message, reads it out, and continues by itself after a countdown (with a pause button). */
+function AutoStep({ text, voice, seconds, go, onGo, children }: { text: string; voice: boolean; seconds: number; go: string; onGo: () => void; children?: React.ReactNode }) {
+  const [left, setLeft] = useState(seconds);
+  const [paused, setPaused] = useState(false);
+  const [spoken, setSpoken] = useState(!voice);
+  useEffect(() => { if (voice) speak(text).then(() => setSpoken(true)); }, [text]);
+  useEffect(() => {
+    if (paused || !spoken) return;
+    if (left <= 0) { onGo(); return; }
+    const t = setTimeout(() => setLeft((x) => x - 1), 1000);
+    return () => clearTimeout(t);
+  }, [left, paused, spoken]);
+  return (
+    <div className="course-bridge" role="status">
+      <p className="bridge-text">{text}</p>
+      {children}
+      <div className="row">
+        <button className="primary" onClick={() => { stopSpeaking(); onGo(); }}>{go}{!paused && spoken ? ` (${left})` : ''}</button>
+        <button onClick={() => { setPaused(!paused); if (!paused) stopSpeaking(); }}>{paused ? 'Resume' : 'Wait'}</button>
+      </div>
+    </div>
   );
 }
 
@@ -151,15 +236,22 @@ export function LessonPlayer({ drill, voice, onDone }: { drill: DrillLine; voice
   useEffect(() => {
     if (!playing || finished) return;
     let cancelled = false;
-    const said = last && voice ? speak(`${last.yours ? 'You play' : 'They reply'} ${last.san}. ${last.why.join(' ')}`) : Promise.resolve();
-    const readTime = last ? Math.min(7000, 1400 + last.why.join(' ').length * 28) / pace : 900;
+    const said = last && voice ? speak(spokenReason(last, last.yours ? 'You play ' : '')) : Promise.resolve();
+    const readTime = last ? Math.min(9000, 1400 + spokenReason(last).length * 30) / pace : 900;
     (async () => {
       await Promise.all([said, new Promise((r) => setTimeout(r, voice ? 900 / pace : readTime))]);
       if (!cancelled) setPly((p) => p + 1);
     })();
     return () => { cancelled = true; };
   }, [ply, playing, pace]);
-  useEffect(() => { if (finished && voice && last) speak(`${last.yours ? 'You play' : 'They reply'} ${last.san}. ${last.why.join(' ')} That's the line. Now you play it.`); }, [finished]);
+  // At the end, finish the last explanation, then hand over to practice by itself.
+  useEffect(() => {
+    if (!finished || !last) return;
+    let gone = false;
+    const said = voice ? speak(`${spokenReason(last, last.yours ? 'You play ' : '')} That's the line.`) : Promise.resolve();
+    Promise.all([said, new Promise((r) => setTimeout(r, voice ? 600 : Math.min(9000, 1400 + spokenReason(last).length * 30)))]).then(() => { if (!gone) onDone(); });
+    return () => { gone = true; };
+  }, [finished]);
   const toggle = () => { if (playing) stopSpeaking(); setPlaying(!playing); };
   const numbered = drill.plies.map((p, i) => (i % 2 ? p.san : `${i / 2 + 1}. ${p.san}`));
   return (
@@ -171,19 +263,14 @@ export function LessonPlayer({ drill, voice, onDone }: { drill: DrillLine; voice
         <h2>{drill.opening}</h2>
         <Waiting value={ply} max={drill.plies.length} />
         <p className="moves line-moves">{numbered.map((s, i) => <span key={i} className={i < ply ? 'played' : 'todo'}>{i < ply ? s : '…'} </span>)}</p>
-        {last ? (
-          <div className="why" aria-live="polite">
-            <h3>{last.yours ? 'You play' : 'They reply'} {last.san}</h3>
-            <ul>{last.why.map((w) => <li key={w}>{w}</li>)}</ul>
-          </div>
-        ) : <p>The line starts from move 1. The green arrow is your move, blue is your opponent's.</p>}
+        {last ? <Reasoning ply={last} /> : <p>The line starts from move 1. The green arrow is your move, blue is your opponent's.</p>}
         <div className="row">
           {!finished && <button onClick={toggle} aria-pressed={!playing}>{playing ? 'Pause' : 'Play'}</button>}
           <button onClick={() => { stopSpeaking(); setPlaying(false); setPly((p) => Math.max(0, p - 1)); }} disabled={ply === 0}>Back</button>
           <button onClick={() => { stopSpeaking(); setPly((p) => Math.min(drill.plies.length, p + 1)); }} disabled={finished}>Forward</button>
           <label className="muted">Pace <select value={pace} onChange={(e) => setPace(Number(e.target.value))}><option value={0.7}>Slow</option><option value={1}>Normal</option><option value={1.5}>Fast</option></select></label>
         </div>
-        {finished && <div className="row"><button className="primary" onClick={() => { stopSpeaking(); onDone(); }}>Now play it yourself</button><button onClick={() => { setPly(0); setPlaying(true); }}>Watch again</button></div>}
+        {finished && <div className="row"><button className="primary" onClick={() => { stopSpeaking(); onDone(); }}>Play it now</button></div>}
       </div>
     </div>
   );

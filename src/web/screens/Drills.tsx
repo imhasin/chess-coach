@@ -15,6 +15,7 @@ import { OpeningMap } from '../OpeningMap';
 import { CourseCard, CourseRunner, drillKey } from '../Course';
 import { Endgames } from './Endgames';
 import { Library } from './Library';
+import { openingIndex } from '../../core/openingDb';
 
 // Quick reviews are your mistakes only; openings are trained as whole lines on the openings page.
 export const allDrills = (d: Data): Drill[] => allMistakes(d.reports).map(mistakeDrill);
@@ -171,7 +172,7 @@ export function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: ()
     if (!drill) {
       setBuilding({ key, d: 0, t: 20 });
       try {
-        drill = await buildDrill(playEngine(), await bestHuman(), line, kind, level, { onProgress: (d, t) => alive.current && setBuilding({ key, d, t }) });
+        drill = await buildDrill(playEngine(), await bestHuman(), line, kind, level, { names: await openingIndex().catch(() => undefined), onProgress: (d, t) => alive.current && setBuilding({ key, d, t }) });
         update((d) => ({ openingDrills: { ...(d.openingDrills ?? {}), [key]: drill! } }));
       } catch (e) { setError(`Could not build the drill: ${(e as Error).message}`); setBuilding(null); return; }
       setBuilding(null);

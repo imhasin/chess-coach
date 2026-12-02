@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import { applyUci, lineToSan } from '../core/chess';
 import { winChance, POLICY } from '../core/verdict';
-import { acceptedMoves, teachMove, hasClearBest, CONCEPT_TIPS, type DrillMode, type PuzzleItem, type DrillLine, type DrillPly } from '../core/train';
+import { acceptedMoves, teachMove, hasClearBest, CONCEPT_TIPS, type DrillMode, type PuzzleItem, type DrillLine, type DrillPly, spokenReason } from '../core/train';
 import { speak, stopSpeaking } from './voice';
 import { CONCEPT_LABELS, type Color, type EngineLine } from '../core/types';
 import { Board } from './Board';
 import { useShowEval } from './store';
+import { Reasoning } from './Reasoning';
 import { playEngine, bestHuman } from './engines';
 import { Waiting } from './Waiting';
 
@@ -133,7 +134,7 @@ export function PuzzleTrainer({ item, mode, level, onDone }: { item: PuzzleItem;
  * Plays an opening drill from move 1. The opponent's moves play themselves; you
  * play yours. Every move comes with its reasons, shown and (with the voice coach on) spoken.
  */
-export function DrillTrainer({ drill, voice, onDone }: { drill: DrillLine; voice: boolean; onDone: (o: Outcome) => void }) {
+export function DrillTrainer({ drill, voice, onDone, autoNext }: { drill: DrillLine; voice: boolean; onDone: (o: Outcome) => void; /** finish by itself after the line is complete (used by courses) */ autoNext?: boolean }) {
   const showEval = useShowEval();
   const [ply, setPly] = useState(0);
   const [slips, setSlips] = useState(0);
@@ -149,7 +150,7 @@ export function DrillTrainer({ drill, voice, onDone }: { drill: DrillLine; voice
   const cur = drill.plies[ply];
   const finished = ply >= drill.plies.length;
   const last = ply > 0 ? drill.plies[ply - 1] : undefined;
-  const say = (p: DrillPly, prefix = '', queue = false) => { if (voice) speaking.current = speak(`${prefix}${p.yours ? '' : 'They reply '}${p.san}. ${p.why.join(' ')}`, { queue }); };
+  const say = (p: DrillPly, prefix = '', queue = false) => { if (voice) speaking.current = speak(spokenReason(p, prefix), { queue }); };
 
   // The opponent's moves play themselves straight away; their explanation is spoken after yours.
   useEffect(() => {
@@ -161,6 +162,14 @@ export function DrillTrainer({ drill, voice, onDone }: { drill: DrillLine; voice
     }, ply === 0 ? 700 : 450);
     return () => clearTimeout(t);
   }, [ply, finished]);
+  const outcome: Outcome = slips > 2 ? 'again' : slips ? 'hard' : 'good';
+  // In a course the next step starts by itself, after the last explanation has been said.
+  useEffect(() => {
+    if (!finished || !autoNext) return;
+    let gone = false;
+    (async () => { await Promise.all([speaking.current, new Promise((r) => setTimeout(r, 1800))]); if (!gone && alive.current) onDone(outcome); })();
+    return () => { gone = true; };
+  }, [finished]);
   useEffect(() => { if (finished && voice) speak(slips ? `Line complete, with ${slips} slip${slips > 1 ? 's' : ''}.` : 'Line complete, no slips.', { queue: true }); }, [finished]);
 
   function attempt(uci: string) {
@@ -175,7 +184,7 @@ export function DrillTrainer({ drill, voice, onDone }: { drill: DrillLine; voice
     }
     setSlips((x) => x + 1); setWrong((w) => w + 1);
     setFlash(uci);
-    setMessage(wrong === 0 ? `Not this one. Clue: ${cur.why.find((w) => !/Stockfish|position is|You are/.test(w)) ?? 'look at what your pieces need.'}` : `The move is ${cur.san}.`);
+    setMessage(wrong === 0 ? `Not this one. Clue: ${(cur.reason?.idea[0] ?? cur.why.find((w) => !/Stockfish|position is|You are|players/.test(w)) ?? 'look at what your pieces need.')}` : `The move is ${cur.san}.`);
     setTimeout(() => setFlash(undefined), 650);
   }
   const shown = flash ? (() => { const x = new Chess(g.fen()); applyUci(x, flash); return x.fen(); })() : g.fen();
@@ -192,13 +201,9 @@ export function DrillTrainer({ drill, voice, onDone }: { drill: DrillLine; voice
         <Waiting value={ply} max={drill.plies.length} />
         <p className="moves line-moves">{numbered.map((s, i) => <span key={i} className={i < ply ? 'played' : i === ply ? 'next' : 'todo'}>{i < ply || finished ? s : i === ply ? '?' : '…'} </span>)}</p>
         <p role="status" className={finished ? 'good' : ''}>{finished ? (slips ? `Line complete with ${slips} slip${slips > 1 ? 's' : ''}.` : 'Line complete, no slips.') : cur?.yours ? message || prepNote || 'Your move.' : 'Opponent to move…'}</p>
-        {last && (
-          <div className={`why ${last.outOfPrep ? 'prep' : ''}`} data-testid="why">
-            <h3>{last.yours ? 'Why' : 'They played'} {last.san}{last.yours ? '' : last.outOfPrep ? ' (out of book)' : ''}</h3>
-            <ul>{last.why.map((w) => <li key={w}>{w}</li>)}</ul>
-          </div>
-        )}
-        {finished && <div className="row"><button className="primary" onClick={() => onDone(slips > 2 ? 'again' : slips ? 'hard' : 'good')}>Done</button></div>}
+        {last && <Reasoning ply={last} title={`${last.yours ? 'Why' : 'They played'} ${last.san}${last.yours ? '' : last.outOfPrep ? ' (out of book)' : ''}`} />}
+        {finished && !autoNext && <div className="row"><button className="primary" onClick={() => onDone(outcome)}>Done</button></div>}
+        {finished && autoNext && <p className="muted">Moving on in a moment…</p>}
         {history.length > 1 && (
           <details className="why-history"><summary>Earlier moves explained</summary>
             {history.slice(1).map(({ p, i }) => <div key={i} className="why small"><strong>{numbered[i]}</strong> {p.why.join(' ')}</div>)}

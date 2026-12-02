@@ -361,3 +361,14 @@ label > select { width: 100%; text-overflow: ellipsis; }
 .course-steps span[aria-hidden] { letter-spacing: 2px; color: var(--accent); margin-right: 4px; }
 .course-now { margin: 8px 0 12px; }
 .course-done { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 16px 18px; }
+
+/* Course bridges and written reasons */
+.course-bridge { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 18px 20px; margin: 12px 0; }
+.bridge-text { font-size: 18px; line-height: 1.45; margin: 0 0 12px; max-width: 60ch; }
+.course-lines { padding-left: 22px; display: grid; gap: 10px; margin: 8px 0 16px; }
+.course-lines li.on strong { color: var(--accent); }
+.why h4 { margin: 10px 0 2px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.why .why-name { font-weight: 600; margin: 4px 0; }
+.why .why-stops { margin: 8px 0; }
+.why .why-warn { margin: 8px 0; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.why .why-info { font-size: 13px; margin-top: 8px; }

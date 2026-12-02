@@ -1,20 +1,10 @@
-import { Chess, type Square } from 'chess.js';
+import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import { applyUci, exchangeGain, NAME, VALUE } from './chess';
 import { passTurn } from './chess';
 import type { Color } from './types';
 
 const CENTRE: Square[] = ['d4', 'e4', 'd5', 'e5'];
 const MINORS = new Set(['n', 'b']);
-
-/** Squares the side's pieces can move to (legal moves only), counted for one piece type. */
-function mobility(g: Chess, color: Color, types: string[]) {
-  const parts = g.fen().split(' ');
-  parts[1] = color; parts[3] = '-';
-  try {
-    const x = new Chess(parts.join(' '));
-    return x.moves({ verbose: true }).filter((m) => types.includes(m.piece)).length;
-  } catch { return 0; }
-}
 
 function canCastleSoon(g: Chess, color: Color, side: 'k' | 'q') {
   const parts = g.fen().split(' ');
@@ -65,29 +55,103 @@ export function explainMove(fenBefore: string, uci: string, prev?: { uci: string
   }
 
   const home = me === 'w' ? '1' : '8';
-  if (MINORS.has(m.piece) && m.from[1] === home) out.push(`Develops the ${piece}${'cdef'.includes(m.to[0]) ? ' towards the centre' : ''}.`);
-  if (m.piece === 'p' && CENTRE.includes(m.to as Square)) out.push(`Puts a pawn in the centre on ${m.to}.`);
-  else {
+  const centreHits = (sq: Square) => CENTRE.filter((c) => after.attackers(c, me).includes(sq));
+  if (MINORS.has(m.piece) && m.from[1] === home) {
+    const hits = centreHits(m.to as Square);
+    out.push(`Develops the ${piece}${'cdef'.includes(m.to[0]) ? ' towards the centre' : ''}${hits.length ? `, where it controls ${hits.join(' and ')}` : ''}.`);
+  }
+  if (m.piece === 'p' && CENTRE.includes(m.to as Square)) {
+    const hits = (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const).flatMap((f) => [`${f}${Number(m.to[1]) + (me === 'w' ? 1 : -1)}` as Square]).filter((sq) => Math.abs(sq.charCodeAt(0) - m.to.charCodeAt(0)) === 1);
+    out.push(`Puts a pawn in the centre on ${m.to}${hits.length ? `, where it controls ${hits.join(' and ')}` : ''}.`);
+  } else {
     const gained = CENTRE.filter((sq) => after.attackers(sq, me).length > before.attackers(sq, me).length);
-    if (gained.length >= 1 && m.piece !== 'k') out.push(`Adds control of ${gained.join(' and ')}.`);
+    if (gained.length >= 1 && m.piece !== 'k' && !out.some((x) => x.startsWith('Develops'))) out.push(`Adds control of ${gained.join(' and ')}.`);
   }
   if (m.piece === 'p') {
-    const opened = mobility(after, me, ['b', 'q']) - mobility(before, me, ['b', 'q']);
-    if (opened >= 3) out.push('Opens a line for the bishop or queen.');
+    const freed = linesOpened(before, after, me);
+    if (freed.length) out.push(`Opens a line for ${freed.join(' and ')}.`);
     const rel = me === 'w' ? Number(m.to[1]) : 9 - Number(m.to[1]);
     if (rel >= 5 && !CENTRE.includes(m.to as Square)) out.push(`Gains space on the ${'abc'.includes(m.to[0]) ? 'queenside' : 'fgh'.includes(m.to[0]) ? 'kingside' : 'centre'}.`);
   }
   for (const side of ['k', 'q'] as const) {
     if (!m.flags.includes('k') && !m.flags.includes('q') && m.piece !== 'k' && !canCastleSoon(before, me, side) && canCastleSoon(after, me, side)) {
-      out.push(`Clears the way to castle ${side === 'k' ? 'kingside' : 'queenside'}.`);
+      out.push(`Clears the way to castle ${side === 'k' ? 'kingside' : 'queenside'}, so the king can get to safety next.`);
     }
   }
+  // A pin: the moved piece lines up an enemy piece with a more valuable one behind it.
+  const pin = pinOf(after, m.to as Square, me);
+  if (pin) out.push(`Pins the ${NAME[pin.front]} on ${pin.frontSq} to the ${NAME[pin.back]} behind it${pin.back === 'k' ? ', so it cannot move' : ''}.`);
+  // Aims at the square next to the enemy king that only the king defends (f7/f2 at the start).
+  const weak = me === 'w' ? 'f7' : 'f2';
+  if (!m.captured && (m.piece === 'b' || m.piece === 'q') && after.attackers(weak as Square, me).includes(m.to as Square) && !before.attackers(weak as Square, me).includes(m.from as Square)) {
+    const defenders = after.attackers(weak as Square, me === 'w' ? 'b' : 'w');
+    const kingOnly = defenders.length === 1 && after.get(defenders[0])?.type === 'k';
+    if (kingOnly) out.push(`Aims at ${weak}, a weak square that only the king defends.`);
+  }
   // A challenge: attacking a piece that is defended (no material threat).
-  if (pass && !out.some((s) => s.startsWith('Threatens to win'))) {
+  if (pass && !out.some((s) => s.startsWith('Threatens to win') || s.startsWith('Pins'))) {
     const hit = pass.board().flat().find((p) => p && p.color !== me && p.type !== 'k' && p.type !== 'p' && pass.attackers(p.square, me).includes(m.to as Square) && VALUE[p.type] >= VALUE[m.piece]);
     if (hit) out.push(`Challenges the ${NAME[hit.type]} on ${hit.square}.`);
   }
   return out;
+}
+
+const PIECE_WORD: Record<string, string> = { b: 'bishop', q: 'queen', r: 'rook' };
+/** Long-range pieces that can move to clearly more squares after the move (a pawn move opening a diagonal or file). */
+function linesOpened(before: Chess, after: Chess, me: Color): string[] {
+  const out: string[] = [];
+  for (const row of after.board()) for (const p of row) {
+    if (!p || p.color !== me || !['b', 'q', 'r'].includes(p.type)) continue;
+    const count = (g: Chess) => { const parts = g.fen().split(' '); parts[1] = me; parts[3] = '-'; try { return new Chess(parts.join(' ')).moves({ square: p.square, verbose: true }).length; } catch { return 0; } };
+    if (count(after) - count(before) >= 3) out.push(`the ${PIECE_WORD[p.type]} on ${p.square}`);
+  }
+  return out.slice(0, 2);
+}
+
+/** If the slider on `sq` pins an enemy piece to a more valuable one behind it, which pieces. */
+export function pinOf(g: Chess, sq: Square, me: Color): { front: PieceSymbol; frontSq: Square; back: PieceSymbol } | null {
+  const p = g.get(sq);
+  if (!p || !['b', 'r', 'q'].includes(p.type)) return null;
+  const dirs = [...(p.type !== 'r' ? [[1, 1], [1, -1], [-1, 1], [-1, -1]] : []), ...(p.type !== 'b' ? [[1, 0], [-1, 0], [0, 1], [0, -1]] : [])];
+  for (const [df, dr] of dirs) {
+    let f = sq.charCodeAt(0) - 97 + df, r = Number(sq[1]) + dr;
+    const found: { type: PieceSymbol; color: string; sq: Square }[] = [];
+    while (f >= 0 && f < 8 && r >= 1 && r <= 8 && found.length < 2) {
+      const s = `${String.fromCharCode(97 + f)}${r}` as Square;
+      const x = g.get(s);
+      if (x) found.push({ type: x.type, color: x.color, sq: s });
+      f += df; r += dr;
+    }
+    if (found.length === 2 && found.every((x) => x.color !== me) && found[0].type !== 'k' && found[0].type !== 'p' && ['k', 'q', 'r'].includes(found[1].type)
+      && (found[1].type === 'k' || VALUE[found[1].type] > VALUE[found[0].type]) && VALUE[found[0].type] <= VALUE[p.type] + 2) {
+      return { front: found[0].type, frontSq: found[0].sq, back: found[1].type };
+    }
+  }
+  return null;
+}
+
+/**
+ * A threat the opponent had before your move that your move takes away:
+ * a capture that would have won material, or a mate in one.
+ */
+export function stopsThreat(fenBefore: string, uci: string): string | undefined {
+  const pass = passTurn(fenBefore);
+  if (!pass) return undefined;
+  const after = new Chess(fenBefore);
+  if (!applyUci(after, uci) || after.isGameOver()) return undefined;
+  const moves = pass.moves({ verbose: true });
+  const mate = moves.find((x) => { pass.move(x); const mt = pass.isCheckmate(); pass.undo(); return mt; });
+  if (mate) {
+    const still = after.moves({ verbose: true }).some((x) => { after.move(x); const mt = after.isCheckmate(); after.undo(); return mt; });
+    return still ? undefined : `It stops the threat of ${mate.san}, which was checkmate.`;
+  }
+  const wins = moves.filter((x) => x.captured && x.piece !== 'k' && exchangeGain(pass, x.to as Square) > 0).sort((a, b) => VALUE[b.captured!] - VALUE[a.captured!]);
+  for (const x of wins) {
+    const target = after.get(x.to as Square);
+    const gone = !target || target.color === pass.turn();
+    if (gone || exchangeGain(after, x.to as Square) <= 0) return `It deals with the threat of ${x.san}, which would have won the ${NAME[x.captured!]} on ${x.to}.`;
+  }
+  return undefined;
 }
 
 /** The engine's view in words, from the mover's side. Win chance is 0-100 for the side to move after the move. */

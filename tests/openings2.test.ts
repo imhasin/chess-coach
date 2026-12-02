@@ -9,8 +9,12 @@ const pos = (s: string) => { const g = new Chess(); if (s) for (const m of s.spl
 
 describe('move explanations', () => {
   it('names development, centre and open lines', () => {
-    expect(explainMove(pos(''), 'e2e4')).toEqual(expect.arrayContaining(['Puts a pawn in the centre on e4.', 'Opens a line for the bishop or queen.']));
-    expect(explainMove(pos('e4 e5'), 'g1f3')).toEqual(expect.arrayContaining(['Develops the knight towards the centre.', 'Threatens to win the pawn on e5.']));
+    expect(explainMove(pos(''), 'e2e4')).toEqual(['Puts a pawn in the centre on e4, where it controls d5 and f5.', 'Opens a line for the queen on d1 and the bishop on f1.']);
+    expect(explainMove(pos('e4 e5'), 'g1f3')).toEqual(['Threatens to win the pawn on e5.', 'Develops the knight towards the centre, where it controls d4 and e5.']);
+    expect(explainMove(pos('d4 Nf6 c4 e6 Nc3'), 'f8b4')).toContain('Pins the knight on c3 to the king behind it, so it cannot move.');
+    expect(explainMove(pos('d4 d5 c4 e6 Nc3 Nf6'), 'c1g5')).toContain('Pins the knight on f6 to the queen behind it.');
+    expect(explainMove(pos('e4 e5 Nf3 Nc6'), 'f1c4')).toContain('Aims at f7, a weak square that only the king defends.');
+    expect(explainMove(pos('e4 e5 Nf3 Nc6'), 'f1c4').join(' ')).not.toMatch(/Pins the pawn/);
   });
   it('names captures, recaptures, checks and castling', () => {
     expect(explainMove(pos('e4 d5'), 'e4d5')).toContain('Captures the pawn on d5.');
@@ -18,7 +22,7 @@ describe('move explanations', () => {
     expect(explainMove(pos('e4 c5 Nf3 d6 d4'), 'c5d4', { uci: 'd2d4', captured: false })).toContain('Captures the pawn on d4.');
     expect(explainMove(pos('e4 e5 Nf3 Nc6 Bc4 Nf6 O-O'), 'f6e4').join(' ')).toMatch(/Captures the pawn on e4/);
     expect(explainMove(pos('e4 e5 Nf3 Nc6 Bc4 Bc5'), 'e1g1')[0]).toMatch(/^Castles kingside/);
-    expect(explainMove(pos('e4 e5 Nf3 Nf6 Bc4 Nc6 d3'), 'f8c5')).toContain('Clears the way to castle kingside.');
+    expect(explainMove(pos('e4 e5 Nf3 Nf6 Bc4 Nc6 d3'), 'f8c5')).toContain('Clears the way to castle kingside, so the king can get to safety next.');
   });
   it('notices a mate threat', () => expect(explainMove(pos('e4 e5 Bc4 Nc6'), 'd1h5').join(' ')).toMatch(/Threatens checkmate with Qxf7#/));
   it('describes the evaluation from your side', () => { expect(evalPhrase(50)).toBe('The position is about equal.'); expect(evalPhrase(75)).toBe('You are clearly better.'); });

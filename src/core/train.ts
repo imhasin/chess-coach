@@ -4,7 +4,9 @@ import { winChance, POLICY } from './verdict';
 import type { Color, Concept, Engine, EngineLine, HumanModel } from './types';
 import type { Game } from './games';
 import type { Mistake } from './analysis';
-import { explainMove, evalPhrase } from './why';
+import { explainMove, evalPhrase, stopsThreat } from './why';
+import { positionKey } from './chess';
+import type { OpeningIndex } from './openingDb';
 
 /** human: any sound move counts and the most natural one is taught. engine: only Stockfish's top choices count. */
 export type DrillMode = 'human' | 'engine';
@@ -172,11 +174,41 @@ export interface DrillPly {
   share?: number;
   /** an opponent move that leaves the engine's best line by a clear margin */
   outOfPrep?: boolean;
+  /** every reason in one list (older drills only have this) */
   why: string[];
+  /** the reasons, grouped: what the move does, what it stops, the plan after it, a warning, and context */
+  reason?: Reason;
 }
+export interface Reason { idea: string[]; stops?: string; plan?: string; warn?: string; info: string[]; name?: string }
 export interface DrillLine { id: string; kind: 'engine' | 'human'; color: Color; opening: string; faced: string; plies: DrillPly[] }
 
 const pct = (p: number) => `${Math.max(1, Math.round(p * 100))}%`;
+
+const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1).replace(/\.$/, '');
+/** "Stockfish's plan: next c3 (adds control of d4), then d4." from the mover's next moves in the engine line. */
+export function planSentence(fenAfter: string, pv: string[], yours: boolean): string | undefined {
+  // pv starts with the other side's reply; the mover's own next moves are pv[1] and pv[3].
+  const g = new Chess(fenAfter);
+  const own: { san: string; purpose?: string }[] = [];
+  for (let i = 0; i < Math.min(pv.length, 4); i++) {
+    const fen = g.fen();
+    const m = applyUci(g, pv[i]);
+    if (!m) break;
+    if (i % 2 === 1) own.push({ san: m.san, purpose: explainMove(fen, pv[i]).find((t) => !/^(Gives check|It is checkmate)/.test(t)) });
+  }
+  if (!own.length) return undefined;
+  const first = `${own[0].san}${own[0].purpose ? ` (${lower(own[0].purpose)})` : ''}`;
+  const rest = own[1] ? `, then ${own[1].san}` : '';
+  return yours ? `The plan in Stockfish's main line: next ${first}${rest}.` : `Their plan in Stockfish's main line: next ${first}${rest}.`;
+}
+
+/** What the voice coach says for a move: the reasoning, not the numbers. */
+export function spokenReason(p: DrillPly, prefix = ''): string {
+  const r = p.reason;
+  if (!r) return `${prefix}${p.yours ? '' : 'They reply '}${p.san}. ${p.why.join(' ')}`;
+  const parts = [`${prefix}${p.yours ? '' : 'They reply '}${p.san}.`, r.name ? `This is the ${r.name}.` : '', ...r.idea, r.stops ?? '', r.warn ?? '', r.plan ?? ''];
+  return parts.filter(Boolean).join(' ');
+}
 
 /**
  * A full line from move 1, with a reason for every move.
@@ -184,11 +216,12 @@ const pct = (p: number) => `${Math.max(1, Math.round(p * 100))}%`;
  * human: your moves are Stockfish's best; the opponent plays what players at your
  * level most often play, so the drill shows what to do when they leave theory.
  */
-export async function buildDrill(engine: Engine, human: HumanModel, line: FacedLine, kind: 'engine' | 'human', level: number, o: { plies?: number; depth?: number; onProgress?: (d: number, t: number) => void } = {}): Promise<DrillLine> {
+export async function buildDrill(engine: Engine, human: HumanModel, line: FacedLine, kind: 'engine' | 'human', level: number, o: { plies?: number; depth?: number; onProgress?: (d: number, t: number) => void; names?: OpeningIndex } = {}): Promise<DrillLine> {
   const total = o.plies ?? 20, depth = o.depth ?? 14;
   const g = new Chess();
   const plies: DrillPly[] = [];
   let onLine = true;
+  let lastName = '';
   // A drill always ends on your move, so an opponent's last move never goes unanswered.
   for (let i = 0; (i < total || g.turn() === line.color) && i < total + 1 && !g.isGameOver(); i++) {
     const fen = g.fen();
@@ -224,23 +257,50 @@ export async function buildDrill(engine: Engine, human: HumanModel, line: FacedL
     const san = lineToSan(fen, [uci])[0];
     const bestSan = lineToSan(fen, [best.move])[0];
     const prev = plies[plies.length - 1];
-    const why = explainMove(fen, uci, prev ? { uci: prev.uci, captured: /x/.test(prev.san) } : undefined);
+    const idea = explainMove(fen, uci, prev ? { uci: prev.uci, captured: /x/.test(prev.san) } : undefined);
     // Engine context, from your side of the board.
     const after = new Chess(fen); applyUci(after, uci);
     const reply = after.isGameOver() ? undefined : (await engine.analyse(after.fen(), { depth: Math.max(10, depth - 2), movetime: 1200 }))[0];
     const forYou = reply ? (yours ? 100 - winChance(reply) : winChance(reply)) : after.isCheckmate() ? (yours ? 100 : 0) : 50;
     const outOfPrep = !yours && loss >= 3;
-    if (yours) {
-      if (prev?.outOfPrep) why.unshift(`This is how to answer ${prev.san}.`);
-      if (keptYours) why.push(`Your repertoire move and sound; Stockfish's first choice is ${bestSan}, which also works.`);
-      else why.push(lines.length > 1 && winChance(lines[0]) - winChance(lines[1]) >= 5 ? "Stockfish's clear first choice: the alternatives are noticeably worse." : "Stockfish's top choice.");
-    } else {
-      if (share !== undefined) why.push(`${pct(share)} of players at your level play this.`);
-      if (outOfPrep) why.push(loss >= 10 ? `This is a mistake: ${bestSan} was best. Look for a way to punish it.` : `This leaves the best line (${bestSan} was best), which gives you a small chance.`);
-      else if (uci !== best.move) why.push(`A sound alternative to ${bestSan}.`);
+    const reason: Reason = { idea: [], info: [] };
+    // Their threats are warnings for you; your threats are part of your idea.
+    if (yours) reason.idea = idea;
+    else {
+      const threats = idea.filter((t) => t.startsWith('Threatens'));
+      reason.idea = idea.filter((t) => !t.startsWith('Threatens'));
+      if (threats.length) reason.warn = `Watch out: it ${threats.map((t) => lower(t).replace('to win the ', 'to win your ')).join(', and ')}.`.replace(/\.\.$/, '.');
     }
-    why.push(evalPhrase(forYou));
-    plies.push({ uci, san, yours, accepted: yours ? [...new Set([uci, ...acceptedMoves(lines, 'engine')])] : [uci], bestSan, loss, share, outOfPrep, why });
+    reason.stops = stopsThreat(fen, uci);
+    if (reply) reason.plan = planSentence(after.fen(), reply.pv, yours);
+    if (o.names) {
+      const named = o.names.byPos.get(positionKey(after.fen()));
+      if (named && named.name !== lastName) { reason.name = named.name; lastName = named.name; }
+    }
+    if (yours) {
+      if (prev?.outOfPrep) reason.idea.unshift(`This is how to answer ${prev.san}.`);
+      // The tempting move many players at your level choose here, when Stockfish says it is a mistake.
+      const probs = await human.predict(fen, level);
+      const [tempting, tShare] = [...probs].sort((a, b) => b[1] - a[1])[0] ?? [];
+      const accepted = new Set([uci, ...acceptedMoves(lines, 'engine')]);
+      if (tempting && !accepted.has(tempting) && (tShare ?? 0) >= 0.15) {
+        const t = lines.find((l) => l.move === tempting) ?? (await engine.analyse(fen, { depth, searchMoves: [tempting], movetime: 1200 }))[0];
+        if (t && winChance(best) - winChance(t) >= POLICY.mistakeLoss) {
+          const tSan = lineToSan(fen, [tempting])[0];
+          const punish = t.pv[1] ? lineToSan(fen, t.pv.slice(0, 2))[1] : undefined;
+          reason.warn = `Careful: ${pct(tShare!)} of players at your level play ${tSan} here, but Stockfish rates it clearly worse${punish ? `; ${punish} is the answer to it` : ''}.`;
+        }
+      }
+      if (keptYours) reason.info.push(`Your repertoire move and sound; Stockfish's first choice is ${bestSan}, which also works.`);
+      else reason.info.push(lines.length > 1 && winChance(lines[0]) - winChance(lines[1]) >= 5 ? "Stockfish's clear first choice: the alternatives are noticeably worse." : "Stockfish's top choice.");
+    } else {
+      if (share !== undefined) reason.info.push(`${pct(share)} of players at your level play this.`);
+      if (outOfPrep) reason.info.push(loss >= 10 ? `This is a mistake: ${bestSan} was best. Look for a way to punish it.` : `This leaves the best line (${bestSan} was best), which gives you a small chance.`);
+      else if (uci !== best.move) reason.info.push(`A sound alternative to ${bestSan}.`);
+    }
+    reason.info.push(evalPhrase(forYou));
+    const why = [...(reason.name ? [`This is the ${reason.name}.`] : []), ...reason.idea, ...(reason.stops ? [reason.stops] : []), ...(reason.warn ? [reason.warn] : []), ...(reason.plan ? [reason.plan] : []), ...reason.info];
+    plies.push({ uci, san, yours, accepted: yours ? [...new Set([uci, ...acceptedMoves(lines, 'engine')])] : [uci], bestSan, loss, share, outOfPrep, why, reason });
     applyUci(g, uci);
     o.onProgress?.(i + 1, total);
   }
