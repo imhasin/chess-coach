@@ -306,3 +306,29 @@ select, input { max-width: 100%; }
 @media (pointer: coarse) { button.link { min-height: 36px; padding: 6px 8px; } }
 label { max-width: 100%; }
 label > select { width: 100%; text-overflow: ellipsis; }
+
+/* Opening map: board with arrows, plus a tree of the lines from move 1 */
+.opening-map { display: grid; grid-template-columns: auto minmax(320px, 1fr); gap: 24px; align-items: start; margin-top: 12px; }
+.opening-map .board { width: min(calc(100vh - 180px), calc(100vw - 640px), 640px); }
+.map-nav { margin-top: 10px; }
+.map-tree { overflow: auto; max-height: 52vh; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 4px; }
+.map-tree svg { display: block; }
+.map-tree .edge { fill: none; stroke: var(--line); stroke-linecap: round; }
+.map-tree .edge.hot { stroke: var(--accent); }
+.map-tree .node { cursor: pointer; }
+.map-tree .node circle { fill: var(--surface-2); stroke: var(--muted); stroke-width: 1.5; }
+.map-tree .node.yours circle { fill: var(--primary); stroke: var(--primary); }
+.map-tree .node.hot circle { stroke: var(--accent); stroke-width: 2.5; }
+.map-tree .node.current circle { fill: var(--accent); stroke: var(--accent); }
+.map-tree .node text { font-size: 11px; fill: var(--muted); font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.map-tree .node.hot text, .map-tree .node.current text { fill: var(--ink); }
+.map-tree .node:focus { outline: none; }
+.map-tree .node:focus-visible circle { stroke: var(--accent); stroke-width: 3; }
+.map-info { margin-top: 12px; }
+.map-info p { margin: 4px 0; }
+.map-drill { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+@media (max-width: 900px) {
+  .opening-map { grid-template-columns: minmax(0, 1fr); }
+  .opening-map .board { width: 100%; }
+}
+.opening-map { scroll-margin-top: 72px; }

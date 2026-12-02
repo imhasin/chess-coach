@@ -11,6 +11,7 @@ import { canSpeak } from '../voice';
 import { playEngine, bestHuman } from '../engines';
 import { Waiting } from '../Waiting';
 import { NewOpenings } from './NewOpenings';
+import { OpeningMap } from '../OpeningMap';
 import { Endgames } from './Endgames';
 import { Library } from './Library';
 
@@ -144,7 +145,6 @@ function Openings() {
   );
 }
 
-const numberedSan = (san: string[]) => san.map((s, i) => (i % 2 ? s : `${i / 2 + 1}. ${s}`)).join(' ');
 const drillKey = (lineId: string, kind: 'engine' | 'human', level: number) => `${lineId}|${kind}|${Math.round(level / 100) * 100}`;
 
 /** One opening: the lines you face, ranked, each with two kinds of drill. */
@@ -190,44 +190,31 @@ export function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: ()
     );
   }
   const status = (id: string) => { const s = data.schedule[`l:${id}`]; return !s ? '' : new Date(s.due) <= new Date() ? 'due' : 'learned'; };
-  const total = lines?.reduce((s, l) => s + l.share, 0) ?? 1;
   return (
     <section className="opening-page">
       <div className="row"><button onClick={onBack}>Back</button></div>
       <h2>{group.name} as {group.color === 'w' ? 'White' : 'Black'}</h2>
       {group.forced
-        ? <p className="lede">A new opening for you. These are the lines players near {level} are most likely to play against it (Maia-3), plus any of your games that started this way.</p>
-        : <p className="lede">{group.games} of your games, {group.score}% score. These are the lines you face most, from move 1: counted in your games and filled in with what players near {level} play (Maia-3).</p>}
+        ? <p className="lede">A new opening for you. Walk the map from the first move: arrows show where the lines go, thicker branches happen more often. The replies are what players near {level} play (Maia-3), plus any of your games that started this way.</p>
+        : <p className="lede">{group.games} of your games, {group.score}% score. Walk the map from the first move: arrows show where your lines go, thicker branches happen more often. Counted in your games and filled in with what players near {level} play (Maia-3).</p>}
       <div className="row">
         <span className="muted">Voice explanations</span>
         {canSpeak() ? <button aria-pressed={!!data.settings.voice} className={data.settings.voice ? 'toggle on' : 'toggle'} onClick={() => update((d) => ({ settings: { ...d.settings, voice: !d.settings.voice } }))}>{data.settings.voice ? 'Voice coach on' : 'Voice coach off'}</button> : <span className="muted">not available in this browser</span>}
       </div>
       {error && <p className="error">{error}</p>}
       {!lines && !error && <Waiting label="Finding the lines you face…" estimateMs={4000} />}
-      {lines && (
-        <div className="table-wrap"><table className="list faced">
-          <thead><tr><th>Line</th><th>How often you face it (among these lines)</th>{!group.forced && <th className="num">Your games that went this way</th>}<th>Drill</th></tr></thead>
-          <tbody>{lines.map((l) => {
-            const share = l.share / (total || 1);
-            const kEngine = drillKey(l.id, 'engine', level), kHuman = drillKey(l.id, 'human', level);
-            return (
-              <tr key={l.id}>
-                <td className="line-san">{numberedSan(l.san)}</td>
-                <td><span className="share"><span className="share-bar" style={{ width: `${Math.max(2, share * 100)}%` }} /></span> {Math.max(1, Math.round(share * 100))}%</td>
-                {!group.forced && <td className="num">{l.games}</td>}
-                <td className="drill-buttons">
-                  {building && (building.key === kEngine || building.key === kHuman)
-                    ? <Waiting label="Preparing the line with explanations…" value={building.d} max={building.t} />
-                    : <>
-                      <button disabled={!!building} onClick={() => start(l, 'engine')} title="Your moves and the main line follow Stockfish's best moves.">Best moves{status(`${l.id}|engine`) === 'due' ? ' (due)' : status(`${l.id}|engine`) ? ' ✓' : ''}</button>
-                      <button disabled={!!building} onClick={() => start(l, 'human')} title="Your opponent plays what players at your level actually play, including the moves that leave theory.">Human opponents{status(`${l.id}|human`) === 'due' ? ' (due)' : status(`${l.id}|human`) ? ' ✓' : ''}</button>
-                    </>}
-                </td>
-              </tr>
-            );
-          })}</tbody>
-        </table></div>
+      {lines && lines.length > 0 && (
+        <OpeningMap lines={lines} color={group.color} level={level} voice={!!data.settings.voice && canSpeak()} drillButtons={(l) => {
+          const kEngine = drillKey(l.id, 'engine', level), kHuman = drillKey(l.id, 'human', level);
+          return building && (building.key === kEngine || building.key === kHuman)
+            ? <Waiting label="Preparing the line with explanations…" value={building.d} max={building.t} />
+            : <>
+              <button disabled={!!building} onClick={() => start(l, 'engine')} title="Your moves and the main line follow Stockfish's best moves.">Drill with best moves{status(`${l.id}|engine`) === 'due' ? ' (due)' : status(`${l.id}|engine`) ? ' ✓' : ''}</button>
+              <button disabled={!!building} onClick={() => start(l, 'human')} title="Your opponent plays what players at your level actually play, including the moves that leave theory.">Drill against human replies{status(`${l.id}|human`) === 'due' ? ' (due)' : status(`${l.id}|human`) ? ' ✓' : ''}</button>
+            </>;
+        }} />
       )}
+      {lines && !lines.length && <p className="muted">No lines found for this opening yet.</p>}
       <p className="muted">Best moves: your moves and the main line follow Stockfish. Human opponents: the other side plays what people at your level really play, and the drill flags each move that leaves the book so you learn how to answer it. Every move comes with its reasons, and the voice coach can read them out.</p>
     </section>
   );
