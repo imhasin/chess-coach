@@ -194,7 +194,7 @@ function VoiceSettings() {
       <label><input type="checkbox" checked={!!data.settings.voice} onChange={(e) => set({ voice: e.target.checked })} /> Read explanations aloud</label>
       {canSpeakNaturally() && (
         <fieldset className="engine-choice">
-          <label><input type="radio" name="voice-engine" checked={engine === 'natural'} onChange={() => set({ voiceEngine: 'natural' })} /> Natural voice <span className="muted">(an AI speech model that runs on this device; about 90 MB, downloaded once)</span></label>
+          <label><input type="radio" name="voice-engine" checked={engine === 'natural'} onChange={() => set({ voiceEngine: 'natural' })} /> Natural voice <span className="muted">(an AI speech model that runs on this device, downloaded once: about 325 MB on computers with a graphics card, where it is fast, or 90 MB otherwise)</span></label>
           <label><input type="radio" name="voice-engine" checked={engine === 'browser'} onChange={() => set({ voiceEngine: 'browser' })} /> Browser voice <span className="muted">(instant, but often robotic)</span></label>
         </fieldset>
       )}
@@ -204,7 +204,7 @@ function VoiceSettings() {
             {NATURAL_VOICES.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select></label>
           <p className="muted" role="status">
-            {st.state === 'ready' ? 'The natural voice is ready.'
+            {st.state === 'ready' ? `The natural voice is ready (running on the ${st.device === 'webgpu' ? 'graphics card' : 'processor, so long sentences can take a moment'}).`
               : st.state === 'loading' ? `Downloading the natural voice${st.total ? `: ${Math.round((100 * st.loaded) / st.total)}%` : '…'} Until it is ready, the browser voice speaks.`
               : st.state === 'failed' ? `The natural voice could not be loaded (${st.error}). The browser voice is used instead.`
               : data.settings.voice ? 'The natural voice downloads the first time it is needed.' : 'Turn on "Read explanations aloud" to use it.'}

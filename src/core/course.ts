@@ -2,7 +2,8 @@ import type { FacedLine } from './train';
 
 /**
  * A ready-made course for one opening: the most popular lines at your level,
- * chosen for you, each taught in three steps: watch it with explanations,
+ * chosen for you, each taught in three steps (you always make your own moves): learn it with
+ * each move shown and explained ('watch' in saved progress),
  * play it with Stockfish's best moves, then play it against human replies.
  */
 export type StepKind = 'watch' | 'engine' | 'human';
@@ -23,7 +24,7 @@ export function planCourse(lines: FacedLine[], o: CourseOptions = {}): Course {
     if (chosen.length && l.share / total < minShare) break;
     chosen.push(l); covered += l.share / total;
   }
-  // First learn each line (watch, then play with best moves); then test all of them against human replies.
+  // First learn each line (guided, then from memory); then test all of them against human replies.
   const steps: CourseStep[] = [];
   for (const line of chosen) for (const kind of ['watch', 'engine'] as const) steps.push({ line, kind, key: `${line.id}|${kind}` });
   for (const line of chosen) steps.push({ line, kind: 'human', key: `${line.id}|human` });

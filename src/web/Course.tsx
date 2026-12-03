@@ -7,7 +7,7 @@ import { analysisPool, bestHuman } from './engines';
 import { useStore } from './store';
 import { Board } from './Board';
 import { Waiting } from './Waiting';
-import { DrillTrainer, LessonPlayer } from './LineTrainer';
+import { DrillTrainer } from './LineTrainer';
 import { Coach } from './Coach';
 import { canSpeak, speak, stopSpeaking } from './voice';
 
@@ -29,7 +29,7 @@ export function CourseCard({ group, lines, onStart }: { group: OpeningGroup; lin
     <div className="course-card">
       <div>
         <h3>{n === 0 ? 'Learn this opening' : next ? 'Continue the course' : 'Course complete'}</h3>
-        <p>The {course.lines.length} most popular line{course.lines.length > 1 ? 's' : ''} at your level, covering {pct(course.cover)} of what players near {level} play against it. Each line is shown with explanations, then you play it with the best moves, and finally against human replies. Your opponent's moves play themselves.</p>
+        <p>The {course.lines.length} most popular line{course.lines.length > 1 ? 's' : ''} at your level, covering {pct(course.cover)} of what players near {level} play against it. You play every move of your side yourself: first with each move shown and explained, then from memory, and finally against human replies. The coach plays your opponent.</p>
         <Waiting value={n} max={total} />
         <p className="muted">{n} of {total} steps done{next ? `. Next: ${stepName(next, course)}.` : '. Lines come back for review when they are due.'}</p>
       </div>
@@ -40,7 +40,7 @@ export function CourseCard({ group, lines, onStart }: { group: OpeningGroup; lin
 
 const stepName = (s: CourseStep, c: Course) => {
   const i = c.lines.indexOf(s.line) + 1;
-  return s.kind === 'watch' ? `watch line ${i}` : s.kind === 'engine' ? `play line ${i} with the best moves` : `line ${i} against human replies`;
+  return s.kind === 'watch' ? `learn line ${i}` : s.kind === 'engine' ? `play line ${i} from memory` : `line ${i} against human replies`;
 };
 
 /** Runs the course: builds the drills ahead of time and moves from step to step by itself. */
@@ -136,7 +136,7 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
   if (!step) {
     return (
       <section className="course">{header}
-        <div className="course-done"><h3>Course complete</h3><p>You have watched and played all {course.lines.length} lines, with best moves and against human replies. They will come back in Due reviews when it is time to refresh them.</p>
+        <div className="course-done"><h3>Course complete</h3><p>You have learned and played all {course.lines.length} lines, with best moves and against human replies. They will come back in Due reviews when it is time to refresh them.</p>
           <div className="row"><button className="primary" onClick={() => { setDone([]); update((d) => ({ courses: { ...(d.courses ?? {}), [key]: [] } })); }}>Go through it again</button><button onClick={onExit}>Back to the opening</button></div></div>
       </section>
     );
@@ -175,8 +175,7 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
     <section className="course">{header}
       {error && <p className="error">{error}</p>}
       {!drill && <Waiting label="Preparing the line with explanations…" value={b?.d} max={b?.t} estimateMs={b ? undefined : 8000} />}
-      {drill && step.kind === 'watch' && <LessonPlayer key={step.key} drill={drill} voice={voice} title={lineName(step.line)} progressLabel={`Line ${course.lines.indexOf(step.line) + 1} of ${course.lines.length}: watch`} onDone={() => complete(step)} />}
-      {drill && step.kind !== 'watch' && <DrillTrainer key={step.key} drill={drill} voice={voice} autoNext title={lineName(step.line)} progressLabel={`Line ${course.lines.indexOf(step.line) + 1} of ${course.lines.length}: ${step.kind === 'engine' ? 'your moves' : 'against human replies'}`} onDone={(o) => complete(step, o)} />}
+      {drill && <DrillTrainer key={step.key} drill={drill} voice={voice} autoNext guided={step.kind === 'watch'} title={lineName(step.line)} progressLabel={`Line ${course.lines.indexOf(step.line) + 1} of ${course.lines.length}: ${step.kind === 'watch' ? 'learn it' : step.kind === 'engine' ? 'from memory' : 'against human replies'}`} onDone={(o) => complete(step, step.kind === 'watch' ? undefined : o)} />}
     </section>
   );
 }
@@ -187,7 +186,7 @@ function bridgeText(prev: CourseStep, next: CourseStep | undefined, c: Course, n
   const praise = outcome === 'good' ? 'Nicely done, no slips.' : outcome === 'hard' ? 'Done, with a slip or two.' : outcome === 'again' ? "Done. That one needs more practice, so it will come back soon." : '';
   if (!next) return `${praise} That completes the course. All ${c.lines.length} lines will come back for review when they are due.`.trim();
   const j = c.lines.indexOf(next.line) + 1;
-  if (prev.kind === 'watch') return `Now you play line ${i} yourself. Your opponent's moves play automatically.`;
+  if (prev.kind === 'watch') return `Good. Now play line ${i} again from memory: no arrows this time. I'll play your opponent.`;
   if (next.kind === 'watch') return `${praise} Line ${i} done. Okay, let's go to line ${j}: the ${name(next.line)}.`.trim();
   if (next.kind === 'human' && prev.kind !== 'human') return `${praise} You have learned all ${c.lines.length} lines. Now let's test them against human replies, starting with line ${j}, the ${name(next.line)}.`.trim();
   return `${praise} Next, line ${j}, the ${name(next.line)}, against human replies.`.trim();

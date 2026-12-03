@@ -109,6 +109,23 @@ async function run(ids: number[], voice: string, speed: number): Promise<Float32
   return out.waveform.data as Float32Array;
 }
 
+let chosen: Device = 'wasm';
+/**
+ * A graphics card runs the full model about twice as fast as speech (the half-precision
+ * file gives silence there, and the 8-bit one falls back to the processor). Without one,
+ * the smaller 8-bit model runs on the processor.
+ */
+async function start(m: Load) {
+  if (m.device) { chosen = m.device; return load(m.voice, m.model ?? (m.device === 'webgpu' ? 'fp32' : 'q8'), m.device); }
+  let gpu = false;
+  try { const a = await (navigator as any).gpu?.requestAdapter({ powerPreference: 'high-performance' }); gpu = !!a && !a.info?.isFallbackAdapter; } catch { /* no GPU */ }
+  if (gpu) {
+    try { chosen = 'webgpu'; await load(m.voice, 'fp32', 'webgpu'); return; } catch { sess = undefined; }
+  }
+  chosen = 'wasm';
+  await load(m.voice, 'q8', 'wasm');
+}
+
 type Load = { type: 'load'; voice: string; model?: ModelName; device?: Device };
 type Say = { type: 'say'; id: number; text: string; voice: string; speed: number };
 type Cancel = { type: 'cancel'; before: number };
@@ -153,9 +170,8 @@ self.onmessage = (e: MessageEvent<unknown>) => {
   const m = e.data;
   if (m.type === 'load') {
     if (!session) {
-      const device = m.device ?? 'wasm';
-      session = load(m.voice, m.model ?? 'q8', device);
-      session.then(() => { post({ type: 'ready', device }); pump(); }, (err) => { session = undefined; queue = []; post({ type: 'failed', message: String(err?.message ?? err) }); });
+      session = start(m);
+      session.then(() => { post({ type: 'ready', device: chosen }); pump(); }, (err) => { session = undefined; queue = []; post({ type: 'failed', message: String(err?.message ?? err) }); });
     } else style(m.voice).catch(() => {});
     return;
   }

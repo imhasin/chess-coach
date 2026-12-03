@@ -2,7 +2,8 @@ import { speakable } from '../core/idea';
 
 /**
  * The spoken coach. Two engines:
- * - "natural": the open Kokoro-82M speech model running in a worker (about 90 MB, downloaded once);
+ * - "natural": the open Kokoro-82M speech model running in a worker (downloaded once: 325 MB for
+ *   the graphics card, or 90 MB for the processor);
  * - "browser": the browser's own voices (instant, but often robotic).
  * While the natural voice is still downloading, the browser voice speaks instead.
  */
@@ -71,7 +72,7 @@ export const currentVoice = () => chosen;
 export const onVoices = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 
 // ---------- The natural voice ----------
-export interface NaturalStatus { state: 'off' | 'loading' | 'ready' | 'failed'; loaded: number; total: number; error?: string; lastMs?: number }
+export interface NaturalStatus { state: 'off' | 'loading' | 'ready' | 'failed'; loaded: number; total: number; error?: string; lastMs?: number; device?: 'webgpu' | 'wasm' }
 const status: NaturalStatus = { state: 'off', loaded: 0, total: 0 };
 export const naturalStatus = (): NaturalStatus => ({ ...status });
 
@@ -102,7 +103,7 @@ function startNatural() {
   worker.onmessage = (e: MessageEvent) => {
     const m = e.data;
     if (m?.type === 'progress') { status.loaded = m.loaded; status.total = m.total; notify(); return; }
-    if (m?.type === 'ready') { status.state = 'ready'; notify(); return; }
+    if (m?.type === 'ready') { status.state = 'ready'; status.device = m.device === 'webgpu' ? 'webgpu' : 'wasm'; notify(); return; }
     if (m?.type === 'failed') {
       Object.assign(status, { state: 'failed', error: String(m.message) });
       worker?.terminate(); worker = undefined;
