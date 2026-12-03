@@ -53,6 +53,12 @@ describe('plans after the opening', () => {
     expect(plan.title).toBe('Pawn break with cxd5');
     expect(plan.steps).toContain('cxd5 captures the pawn on d5.');
   });
+  it('does not call taking back a pawn the opponent just pushed a pawn break', () => {
+    const fen = pos('e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Be7');
+    const plan = describePlan(fen, uciFrom(fen, 'O-O d5 exd5 Nxd5 Re1'), 'w')!;
+    expect(plan.title).not.toMatch(/Pawn break/);
+    expect(plan.title).toBe('Castle first (O-O)');
+  });
   it('only describes lines that start with your move', () => {
     expect(describePlan(pos('e4'), uciFrom(pos('e4'), 'e5'), 'w')).toBeUndefined();
   });

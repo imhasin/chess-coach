@@ -216,9 +216,9 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
         <Board evalBar={showEval} fen={shown} orientation={drill.color} interactive={!!cur?.yours && !finished && !wrong} lastMove={inPlans ? planLast : wrong ? wrong.uci : last?.uci} onMove={attempt} arrows={arrows} badge={inPlans ? undefined : badge} />
         {marks.length > 0 && (
           <p className="arrow-key muted">
-            {marks.some((m) => m.kind === 'threat') && <span><i className="key red" />their threat</span>}
-            {marks.some((m) => m.kind === 'idea') && <span><i className="key blue" />your move's idea</span>}
-            {marks.some((m) => m.kind === 'stopped') && <span><i className="key yellow" />threat you stopped</span>}
+            {marks.some((m) => m.kind === 'threat') && <span><i className="key red" />their threat or pin</span>}
+            {marks.some((m) => m.kind === 'idea') && <span><i className="key blue" />your move's threat or idea</span>}
+            {marks.some((m) => m.kind === 'stopped') && <span><i className="key yellow" />{last?.yours ? 'threat you stopped' : 'your threat they stopped'}</span>}
             {guide.length > 0 && <span><i className="key green" />your move</span>}
           </p>
         )}

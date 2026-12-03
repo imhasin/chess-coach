@@ -38,12 +38,17 @@ export function kingPressure(g: Chess, me: Color): number {
   return kingZone(g, other(me)).reduce((n, sq) => n + g.attackers(sq, me).filter((a) => g.get(a)?.type !== 'k').length, 0);
 }
 
-/** A pawn move that attacks or captures an enemy pawn: a pawn break. Returns the pawn it hits. */
-function pawnBreak(before: Chess, after: Chess, uci: string, me: Color): Square | undefined {
+/**
+ * A pawn break: your pawn move attacks an enemy pawn, or captures one that stood there
+ * from the start of the plan (taking back a pawn the opponent just pushed is not a break).
+ * Returns the pawn it hits.
+ */
+function pawnBreak(start: Chess, before: Chess, after: Chess, uci: string, me: Color): Square | undefined {
   const to = uci.slice(2, 4) as Square;
   const moved = after.get(to);
   if (!moved || moved.type !== 'p' || moved.color !== me) return undefined;
-  if (before.get(to)?.type === 'p') return to; // captured a pawn
+  const there = before.get(to);
+  if (there) return there.type === 'p' && start.get(to)?.type === 'p' && start.get(to)?.color !== me ? to : undefined;
   const dir = me === 'w' ? 1 : -1;
   for (const df of [-1, 1]) {
     const f = to.charCodeAt(0) - 97 + df, r = Number(to[1]) + dir;
@@ -62,6 +67,7 @@ function pawnBreak(before: Chess, after: Chess, uci: string, me: Color): Square 
 export function describePlan(fen: string, pv: string[], me: Color): PlanIdea | undefined {
   const g = new Chess(fen);
   if (g.turn() !== me || !pv.length) return undefined;
+  const start = new Chess(fen);
   const startPressure = kingPressure(g, me);
   const moves: PlanIdea['moves'] = [];
   const steps: string[] = [];
@@ -71,6 +77,7 @@ export function describePlan(fen: string, pv: string[], me: Color): PlanIdea | u
   let centre: string | undefined;
   let yours = 0;
   let firstThreat: string | undefined;
+  let firstSan = '';
   let developed = 0;
   for (const uci of pv) {
     if (yours >= 3 && g.turn() === me) break;
@@ -84,11 +91,12 @@ export function describePlan(fen: string, pv: string[], me: Color): PlanIdea | u
     if (!mine) continue;
     yours++;
     arrows.push(uci.slice(0, 4));
-    const hit = pawnBreak(before, g, uci, me);
+    const hit = pawnBreak(start, before, g, uci, me);
     if (hit && !breakAt) breakAt = { san: m.san, pawn: hit };
     if ((m.flags.includes('k') || m.flags.includes('q')) && !castled) castled = m.san;
     if (m.piece === 'p' && ['d4', 'e4', 'd5', 'e5'].includes(m.to) && !centre) centre = m.san;
     if (yours === 1) {
+      firstSan = m.san;
       const c = reasons.find((r) => /^(Captures|Recaptures) the /.test(r.text))?.text.match(/^(?:Captures|Recaptures) the (\w+) on/);
       const t = c ? null : reasons.find((r) => r.text.startsWith('Threatens to win the '))?.text.match(/^Threatens to win the (\w+) on/);
       if (c) firstThreat = `Take the ${c[1]} with ${m.san}`;
@@ -114,6 +122,6 @@ export function describePlan(fen: string, pv: string[], me: Color): PlanIdea | u
   else if (developed >= 2) title = 'Finish your development';
   else if (castled) title = `Castle first (${castled})`;
   else if (centre) title = `Take the centre with ${centre}`;
-  else title = "Stockfish's plan";
+  else title = `Plan with ${firstSan}`;
   return { title, moves, steps, arrows };
 }
