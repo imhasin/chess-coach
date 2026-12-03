@@ -22,6 +22,8 @@ export interface Settings {
   voice?: boolean;
   /** the browser voice to use ('' = most natural available) and its speed */
   voiceName?: string; voiceRate?: number;
+  /** 'natural' = the downloaded speech model, 'browser' = the browser's voices (unset = natural on computers) */
+  voiceEngine?: 'natural' | 'browser'; naturalVoice?: string;
   /** show Stockfish's evaluation bar beside boards (never in puzzles) */
   evalBar?: boolean;
   /** move and feedback sounds */

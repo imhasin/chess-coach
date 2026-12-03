@@ -420,3 +420,4 @@ cg-board square.square-bad { background: rgba(200, 69, 60, .45); }
 .coach-panel .why { margin: 0; }
 .small-print { font-size: 13px; margin: -4px 0 0 64px; }
 @media (max-width: 900px) { .small-print { margin-left: 0; } .coach { grid-template-columns: 40px minmax(0, 1fr); } .coach-avatar { width: 40px; height: 40px; } }
+.engine-choice label { display: block; margin: 4px 0; }

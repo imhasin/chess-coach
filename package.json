@@ -32,6 +32,7 @@
     "maia3-js": "^0.2.0",
     "onnxruntime-node": "^1.31.1",
     "onnxruntime-web": "^1.31.1",
+    "phonemizer": "1.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "stockfish": "^19.0.1",

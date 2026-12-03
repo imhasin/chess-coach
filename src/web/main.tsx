@@ -32,7 +32,8 @@ function App() {
   const { data, saveError } = useStore();
   useEffect(() => { configureEngines({ engine: data.settings.engine, human: data.settings.human }); }, [data.settings.engine, data.settings.human]);
   useEffect(() => { setSounds(data.settings.sounds !== false); }, [data.settings.sounds]);
-  useEffect(() => { configureVoice({ name: data.settings.voiceName, rate: data.settings.voiceRate }); }, [data.settings.voiceName, data.settings.voiceRate]);
+  const v = data.settings;
+  useEffect(() => { configureVoice({ name: v.voiceName, rate: v.voiceRate, engine: v.voiceEngine, naturalVoice: v.naturalVoice, enabled: !!v.voice }); }, [v.voiceName, v.voiceRate, v.voiceEngine, v.naturalVoice, v.voice]);
   // Start loading engines in the background as soon as the page is up.
   useEffect(() => { warmUp({ strongest: data.settings.preload !== false }); }, []);
   const go = (t: Tab, s?: string) => { setTab(t); setSub(s); setVisited((v) => new Set(v).add(t)); window.scrollTo({ top: 0 }); };

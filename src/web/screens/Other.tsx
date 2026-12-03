@@ -11,7 +11,7 @@ import { START_FEN } from '../../core/chess';
 import { claudeStatus, askAI, aiSource, deviceStatus, startDevice, hosted, type DeviceState } from '../coach';
 import { useStore, type Data } from '../store';
 import { allDrills } from './Drills';
-import { canSpeak, englishVoices, onVoices, speak, voiceScore } from '../voice';
+import { canSpeak, canSpeakNaturally, defaultEngine, englishVoices, naturalStatus, NATURAL_VOICES, onVoices, prepareNaturalVoice, speak, voiceScore } from '../voice';
 
 export function Today() {
   const { data } = useStore();
@@ -185,17 +185,41 @@ function VoiceSettings() {
   const list = englishVoices();
   const set = (patch: Partial<typeof data.settings>) => update((d) => ({ settings: { ...d.settings, ...patch } }));
   const natural = list.some((v) => voiceScore(v) >= 35);
+  const engine = data.settings.voiceEngine ?? defaultEngine();
+  const st = naturalStatus();
+  const test = 'Nice move! Knight to f3 develops a piece and controls the centre. Next, castle, so your king is safe.';
   return (
     <>
       <h3>Voice coach</h3>
       <label><input type="checkbox" checked={!!data.settings.voice} onChange={(e) => set({ voice: e.target.checked })} /> Read explanations aloud</label>
-      <label>Voice <select value={data.settings.voiceName ?? ''} onChange={(e) => set({ voiceName: e.target.value })}>
-        <option value="">Most natural available{list[0] ? ` (${list[0].name})` : ''}</option>
-        {list.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
-      </select></label>
+      {canSpeakNaturally() && (
+        <fieldset className="engine-choice">
+          <label><input type="radio" name="voice-engine" checked={engine === 'natural'} onChange={() => set({ voiceEngine: 'natural' })} /> Natural voice <span className="muted">(an AI speech model that runs on this device; about 90 MB, downloaded once)</span></label>
+          <label><input type="radio" name="voice-engine" checked={engine === 'browser'} onChange={() => set({ voiceEngine: 'browser' })} /> Browser voice <span className="muted">(instant, but often robotic)</span></label>
+        </fieldset>
+      )}
+      {engine === 'natural' && canSpeakNaturally() ? (
+        <>
+          <label>Voice <select value={data.settings.naturalVoice ?? 'af_heart'} onChange={(e) => set({ naturalVoice: e.target.value })}>
+            {NATURAL_VOICES.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </select></label>
+          <p className="muted" role="status">
+            {st.state === 'ready' ? 'The natural voice is ready.'
+              : st.state === 'loading' ? `Downloading the natural voice${st.total ? `: ${Math.round((100 * st.loaded) / st.total)}%` : '…'} Until it is ready, the browser voice speaks.`
+              : st.state === 'failed' ? `The natural voice could not be loaded (${st.error}). The browser voice is used instead.`
+              : data.settings.voice ? 'The natural voice downloads the first time it is needed.' : 'Turn on "Read explanations aloud" to use it.'}
+          </p>
+          {st.state !== 'ready' && st.state !== 'loading' && <button onClick={() => { if (!data.settings.voice) set({ voice: true }); prepareNaturalVoice(); }}>Download the natural voice now</button>}
+        </>
+      ) : (
+        <label>Voice <select value={data.settings.voiceName ?? ''} onChange={(e) => set({ voiceName: e.target.value })}>
+          <option value="">Most natural available{list[0] ? ` (${list[0].name})` : ''}</option>
+          {list.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
+        </select></label>
+      )}
       <label>Speed <input type="range" min={0.8} max={1.4} step={0.05} value={data.settings.voiceRate ?? 1} onChange={(e) => set({ voiceRate: Number(e.target.value) })} /> {(data.settings.voiceRate ?? 1).toFixed(2)}×</label>
-      <button onClick={() => speak('Knight to f3 develops a piece and controls the centre. Next, castle to keep your king safe.')}>Test the voice</button>
-      {!natural && <p className="muted">Only basic voices were found. Microsoft Edge has the most natural free voices (the ones marked Natural), and Chrome's Google voices are also good.</p>}
+      <button onClick={() => speak(test)}>Test the voice</button>
+      {engine === 'browser' && !natural && <p className="muted">Only basic browser voices were found. The natural voice above sounds far more human.</p>}
     </>
   );
 }
