@@ -17,13 +17,27 @@ function canCastleSoon(g: Chess, color: Color, side: 'k' | 'q') {
  * captures, checks, threats, defence, development, centre, open lines, castling.
  * Returns an empty list when none applies (then the engine context explains it).
  */
+/** A reason, with the arrow (from and to square, like "f3e5") that shows it on the board, when it has one. */
+export interface Marked { text: string; arrow?: string }
+
+/**
+ * Plain reasons a move makes sense, each one computed from the position:
+ * captures, checks, threats, defence, development, centre, open lines, castling.
+ * Returns an empty list when none applies (then the engine context explains it).
+ */
 export function explainMove(fenBefore: string, uci: string, prev?: { uci: string; captured: boolean }): string[] {
+  return explainMoveMarked(fenBefore, uci, prev).map((x) => x.text);
+}
+
+/** The same reasons as explainMove, each with its arrow: a threat or pin points from the piece to its target. */
+export function explainMoveMarked(fenBefore: string, uci: string, prev?: { uci: string; captured: boolean }): Marked[] {
   const before = new Chess(fenBefore);
   const after = new Chess(fenBefore);
   const m = applyUci(after, uci);
   if (!m) return [];
   const me = m.color as Color;
-  const out: string[] = [];
+  const marked: Marked[] = [];
+  const out = { push: (text: string, arrow?: string) => { marked.push(arrow ? { text, arrow } : { text }); }, some: (f: (t: string) => boolean) => marked.some((x) => f(x.text)) };
   const piece = NAME[m.piece];
 
   if (m.flags.includes('k') || m.flags.includes('q')) out.push(`Castles ${m.flags.includes('k') ? 'kingside' : 'queenside'}: the king gets safe and the rook comes towards the centre.`);
@@ -39,9 +53,9 @@ export function explainMove(fenBefore: string, uci: string, prev?: { uci: string
   const pass = after.inCheck() ? null : passTurn(after.fen());
   if (pass) {
     const mate = pass.moves({ verbose: true }).find((x) => { pass.move(x); const mt = pass.isCheckmate(); pass.undo(); return mt; });
-    if (mate) out.push(`Threatens checkmate with ${mate.san}.`);
+    if (mate) out.push(`Threatens checkmate with ${mate.san}.`, mate.from + mate.to);
     const threatened = pass.board().flat().filter((p) => p && p.color !== me && p.type !== 'k' && pass.attackers(p.square, me).includes(m.to as Square) && exchangeGain(pass, p.square) > 0);
-    for (const p of threatened.slice(0, 2)) out.push(`Threatens to win the ${NAME[p!.type]} on ${p!.square}.`);
+    for (const p of threatened.slice(0, 2)) out.push(`Threatens to win the ${NAME[p!.type]} on ${p!.square}.`, m.to + p!.square);
   }
 
   // Defence: a piece that was in danger before and is safe now.
@@ -80,20 +94,20 @@ export function explainMove(fenBefore: string, uci: string, prev?: { uci: string
   }
   // A pin: the moved piece lines up an enemy piece with a more valuable one behind it.
   const pin = pinOf(after, m.to as Square, me);
-  if (pin) out.push(`Pins the ${NAME[pin.front]} on ${pin.frontSq} to the ${NAME[pin.back]} behind it${pin.back === 'k' ? ', so it cannot move' : ''}.`);
+  if (pin) out.push(`Pins the ${NAME[pin.front]} on ${pin.frontSq} to the ${NAME[pin.back]} behind it${pin.back === 'k' ? ', so it cannot move' : ''}.`, m.to + pin.frontSq);
   // Aims at the square next to the enemy king that only the king defends (f7/f2 at the start).
   const weak = me === 'w' ? 'f7' : 'f2';
   if (!m.captured && (m.piece === 'b' || m.piece === 'q') && after.attackers(weak as Square, me).includes(m.to as Square) && !before.attackers(weak as Square, me).includes(m.from as Square)) {
     const defenders = after.attackers(weak as Square, me === 'w' ? 'b' : 'w');
     const kingOnly = defenders.length === 1 && after.get(defenders[0])?.type === 'k';
-    if (kingOnly) out.push(`Aims at ${weak}, a weak square that only the king defends.`);
+    if (kingOnly) out.push(`Aims at ${weak}, a weak square that only the king defends.`, m.to + weak);
   }
   // A challenge: attacking a piece that is defended (no material threat).
   if (pass && !out.some((s) => s.startsWith('Threatens to win') || s.startsWith('Pins'))) {
     const hit = pass.board().flat().find((p) => p && p.color !== me && p.type !== 'k' && p.type !== 'p' && pass.attackers(p.square, me).includes(m.to as Square) && VALUE[p.type] >= VALUE[m.piece]);
-    if (hit) out.push(`Challenges the ${NAME[hit.type]} on ${hit.square}.`);
+    if (hit) out.push(`Challenges the ${NAME[hit.type]} on ${hit.square}.`, m.to + hit.square);
   }
-  return out;
+  return marked;
 }
 
 const PIECE_WORD: Record<string, string> = { b: 'bishop', q: 'queen', r: 'rook' };
@@ -135,6 +149,10 @@ export function pinOf(g: Chess, sq: Square, me: Color): { front: PieceSymbol; fr
  * a capture that would have won material, or a mate in one.
  */
 export function stopsThreat(fenBefore: string, uci: string): string | undefined {
+  return stopsThreatMarked(fenBefore, uci)?.text;
+}
+/** stopsThreat, with the arrow of the capture or mate that is no longer possible. */
+export function stopsThreatMarked(fenBefore: string, uci: string): Marked | undefined {
   const pass = passTurn(fenBefore);
   if (!pass) return undefined;
   const after = new Chess(fenBefore);
@@ -143,13 +161,13 @@ export function stopsThreat(fenBefore: string, uci: string): string | undefined 
   const mate = moves.find((x) => { pass.move(x); const mt = pass.isCheckmate(); pass.undo(); return mt; });
   if (mate) {
     const still = after.moves({ verbose: true }).some((x) => { after.move(x); const mt = after.isCheckmate(); after.undo(); return mt; });
-    return still ? undefined : `It stops the threat of ${mate.san}, which was checkmate.`;
+    return still ? undefined : { text: `It stops the threat of ${mate.san}, which was checkmate.`, arrow: mate.from + mate.to };
   }
   const wins = moves.filter((x) => x.captured && x.piece !== 'k' && exchangeGain(pass, x.to as Square) > 0).sort((a, b) => VALUE[b.captured!] - VALUE[a.captured!]);
   for (const x of wins) {
     const target = after.get(x.to as Square);
     const gone = !target || target.color === pass.turn();
-    if (gone || exchangeGain(after, x.to as Square) <= 0) return `It deals with the threat of ${x.san}, which would have won the ${NAME[x.captured!]} on ${x.to}.`;
+    if (gone || exchangeGain(after, x.to as Square) <= 0) return { text: `It deals with the threat of ${x.san}, which would have won the ${NAME[x.captured!]} on ${x.to}.`, arrow: x.from + x.to };
   }
   return undefined;
 }

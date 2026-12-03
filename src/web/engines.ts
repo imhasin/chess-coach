@@ -1,5 +1,5 @@
 import { UciEngine } from '../core/uciEngine';
-import type { HumanModel } from '../core/types';
+import type { Engine, EngineLine, HumanModel } from '../core/types';
 
 /**
  * Two tiers of engines:
@@ -217,4 +217,20 @@ export function warmUp(o: { strongest: boolean }) {
       preloadStrongEngine().then(() => bestHuman()).catch(() => {});
     }
   });
+}
+
+/**
+ * Stockfish's best move per position, remembered for the session: used to pick your
+ * moves when the lines of an opening are worked out, so reopening it is instant.
+ */
+const bestCache = new Map<string, Promise<EngineLine[]>>();
+export function bestMoveEngine(): Engine {
+  return {
+    analyse(fen, opts) {
+      const key = `${fen}|${opts?.depth ?? ''}|${opts?.multipv ?? 1}|${opts?.searchMoves?.join(',') ?? ''}`;
+      let r = bestCache.get(key);
+      if (!r) { r = analysisPool()[0].analyse(fen, opts); r.catch(() => bestCache.delete(key)); bestCache.set(key, r); }
+      return r;
+    },
+  };
 }

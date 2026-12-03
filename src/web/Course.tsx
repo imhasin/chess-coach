@@ -12,8 +12,8 @@ import { Coach } from './Coach';
 import { canSpeak, speak, stopSpeaking } from './voice';
 
 export const courseKey = (g: OpeningGroup, level: number) => `${g.color}|${g.name}|${Math.round(level / 100) * 100}`;
-/** Drills are cached per line, kind and level; v2 drills carry grouped reasons. */
-export const drillKey = (lineId: string, kind: 'engine' | 'human', level: number) => `v2|${lineId}|${kind}|${Math.round(level / 100) * 100}`;
+/** Drills are cached per line, kind and level; v3 drills carry arrows and the plans after the line. */
+export const drillKey = (lineId: string, kind: 'engine' | 'human', level: number) => `v3|${lineId}|${kind}|${Math.round(level / 100) * 100}`;
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const pct = (p: number) => `${Math.max(1, Math.round(p * 100))}%`;
 
@@ -29,7 +29,7 @@ export function CourseCard({ group, lines, onStart }: { group: OpeningGroup; lin
     <div className="course-card">
       <div>
         <h3>{n === 0 ? 'Learn this opening' : next ? 'Continue the course' : 'Course complete'}</h3>
-        <p>The {course.lines.length} most popular line{course.lines.length > 1 ? 's' : ''} at your level, covering {pct(course.cover)} of what players near {level} play against it. You play every move of your side yourself: first with each move shown and explained, then from memory, and finally against human replies. The coach plays your opponent.</p>
+        <p>The {course.lines.length} line{course.lines.length > 1 ? 's' : ''} your opponents near {level} choose most, covering {pct(course.cover)} of what they play against it, with Stockfish's best moves for you. Each line ends with middlegame plans. You play every move of your side yourself: first with each move shown and explained, then from memory, and finally against human replies. The coach plays your opponent.</p>
         <Waiting value={n} max={total} />
         <p className="muted">{n} of {total} steps done{next ? `. Next: ${stepName(next, course)}.` : '. Lines come back for review when they are due.'}</p>
       </div>
@@ -146,7 +146,7 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
   const drill = drills[k];
   const b = building[k];
   if (stage === 'intro') {
-    const intro = `${n ? "Welcome back. Let's carry on with the" : "Let's learn the"} ${group.name}. These are the ${course.lines.length} main lines players near ${level} play. ${n ? `Next: ${stepName(step, course)}.` : "We'll start with the first one."}`;
+    const intro = `${n ? "Welcome back. Let's carry on with the" : "Let's learn the"} ${group.name}. These are the ${course.lines.length} main lines your opponents near ${level} choose, and in each one you'll learn Stockfish's best moves. ${n ? `Next: ${stepName(step, course)}.` : "We'll start with the first one."}`;
     return (
       <section className="course">{header}
         <AutoStep text={intro} voice={voice} seconds={n ? 3 : 6} go="Start" color={group.color} onGo={() => setStage('run')}>

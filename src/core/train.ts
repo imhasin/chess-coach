@@ -4,7 +4,8 @@ import { winChance, POLICY } from './verdict';
 import type { Color, Concept, Engine, EngineLine, HumanModel } from './types';
 import type { Game } from './games';
 import type { Mistake } from './analysis';
-import { explainMove, evalPhrase, stopsThreat } from './why';
+import { explainMove, explainMoveMarked, evalPhrase, stopsThreatMarked } from './why';
+import { describePlan, type PlanIdea } from './plans';
 import { positionKey } from './chess';
 import type { OpeningIndex } from './openingDb';
 
@@ -124,7 +125,7 @@ const GAME_WEIGHT = 8;
  * the move you usually play; at the opponent's turns it branches on replies you
  * face, counting your games and filling gaps with what players at your level play.
  */
-export async function facedLines(games: Game[], group: OpeningGroup, human: HumanModel, level: number, o: { plies?: number; maxLines?: number; minShare?: number } = {}): Promise<FacedLine[]> {
+export async function facedLines(games: Game[], group: OpeningGroup, human: HumanModel, level: number, o: { plies?: number; maxLines?: number; minShare?: number; engine?: Engine } = {}): Promise<FacedLine[]> {
   const plies = Math.max(o.plies ?? 12, group.forced ? group.root.length + 6 : 0), maxLines = o.maxLines ?? 8, minShare = o.minShare ?? 0.08;
   const mine = games.filter((g) => g.color === group.color && g.source !== 'coach'
     && (group.forced ? group.root.every((u, i) => g.moves[i] === u) : g.opening === group.name));
@@ -149,8 +150,13 @@ export async function facedLines(games: Game[], group: OpeningGroup, human: Huma
     const counts = new Map<string, number>();
     for (const x of following) { const u = x.moves[cur.moves.length]; if (u) counts.set(u, (counts.get(u) ?? 0) + 1); }
     if (g.turn() === group.color) {
-      // Your usual move; where your games run out, the move players a bit above your level prefer.
-      const usual = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? [...(await human.predict(g.fen(), level + POLICY.targetStep))].sort((a, b) => b[1] - a[1])[0]?.[0];
+      // Inside the opening's own moves, your usual move. After that, Stockfish's best move when an
+      // engine is given (you learn the best moves); otherwise your usual move, or failing that the
+      // move players a bit above your level prefer.
+      const inRoot = cur.moves.length < group.root.length && group.root.slice(0, cur.moves.length).every((u, i) => cur.moves[i] === u);
+      const best = !inRoot && o.engine ? (await o.engine.analyse(g.fen(), { depth: 14, movetime: 1200 }))[0]?.move : undefined;
+      const usual = (inRoot ? group.root[cur.moves.length] : undefined) ?? best
+        ?? [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? [...(await human.predict(g.fen(), level + POLICY.targetStep))].sort((a, b) => b[1] - a[1])[0]?.[0];
       if (usual) frontier.push({ moves: [...cur.moves, usual], p: cur.p, seen: Math.min(cur.seen, following.filter((x) => x.moves[cur.moves.length] === usual).length || cur.seen) });
       continue;
     }
@@ -179,8 +185,15 @@ export interface DrillPly {
   /** the reasons, grouped: what the move does, what it stops, the plan after it, a warning, and context */
   reason?: Reason;
 }
-export interface Reason { idea: string[]; stops?: string; plan?: string; warn?: string; info: string[]; name?: string }
-export interface DrillLine { id: string; kind: 'engine' | 'human'; color: Color; opening: string; faced: string; plies: DrillPly[] }
+/**
+ * Arrows that show a reason on the board (from+to squares): their threats,
+ * your move's ideas, and the threat your move dealt with.
+ */
+export interface Mark { arrow: string; kind: 'threat' | 'idea' | 'stopped' }
+export interface Reason { idea: string[]; stops?: string; plan?: string; warn?: string; info: string[]; name?: string; marks?: Mark[] }
+/** Where the line ends: the opponent's likely reply, then plans for you from there. */
+export interface PlansAfter { reply?: { uci: string; san: string; share?: number }; fen: string; plans: PlanIdea[] }
+export interface DrillLine { id: string; kind: 'engine' | 'human'; color: Color; opening: string; faced: string; plies: DrillPly[]; after?: PlansAfter }
 
 const pct = (p: number) => `${Math.max(1, Math.round(p * 100))}%`;
 
@@ -212,15 +225,18 @@ export function spokenReason(p: DrillPly, prefix = ''): string {
 
 /**
  * A full line from move 1, with a reason for every move.
- * engine: you face the line's replies, then both sides play Stockfish's best moves.
- * human: your moves are Stockfish's best; the opponent plays what players at your
- * level most often play, so the drill shows what to do when they leave theory.
+ * Your moves are Stockfish's best (inside the opening's own moves, your line's move
+ * when it is sound). The opponent plays the line, which follows what players at
+ * your level play, and after it what they most often play (engine), or at the first
+ * chance a different common reply (human), so you also see other answers.
+ * At the end: the opponent's likely reply, and middlegame plans for you from there.
  */
 export async function buildDrill(engine: Engine, human: HumanModel, line: FacedLine, kind: 'engine' | 'human', level: number, o: { plies?: number; depth?: number; onProgress?: (d: number, t: number) => void; names?: OpeningIndex } = {}): Promise<DrillLine> {
   const total = o.plies ?? 20, depth = o.depth ?? 14;
   const g = new Chess();
   const plies: DrillPly[] = [];
   let onLine = true;
+  let deviated = false;
   let lastName = '';
   // A drill always ends on your move, so an opponent's last move never goes unanswered.
   for (let i = 0; (i < total || g.turn() === line.color) && i < total + 1 && !g.isGameOver(); i++) {
@@ -243,9 +259,10 @@ export async function buildDrill(engine: Engine, human: HumanModel, line: FacedL
     } else {
       const probs = await human.predict(fen, level);
       const faced = onLine && i < line.moves.length ? line.moves[i] : undefined;
+      const ranked = [...probs].sort((a, b) => b[1] - a[1]);
       if (faced) uci = faced;
-      else if (kind === 'engine') uci = best.move;
-      else uci = [...probs].sort((a, b) => b[1] - a[1])[0]?.[0] ?? best.move;
+      else if (kind === 'human' && !deviated && ranked[1] && ranked[1][1] >= 0.15) { uci = ranked[1][0]; deviated = true; }
+      else uci = ranked[0]?.[0] ?? best.move;
       share = probs.get(uci);
     }
     if (onLine && line.moves[i] !== undefined && line.moves[i] !== uci) onLine = false;
@@ -257,7 +274,8 @@ export async function buildDrill(engine: Engine, human: HumanModel, line: FacedL
     const san = lineToSan(fen, [uci])[0];
     const bestSan = lineToSan(fen, [best.move])[0];
     const prev = plies[plies.length - 1];
-    const idea = explainMove(fen, uci, prev ? { uci: prev.uci, captured: /x/.test(prev.san) } : undefined);
+    const marked = explainMoveMarked(fen, uci, prev ? { uci: prev.uci, captured: /x/.test(prev.san) } : undefined);
+    const idea = marked.map((x) => x.text);
     // Engine context, from your side of the board.
     const after = new Chess(fen); applyUci(after, uci);
     const reply = after.isGameOver() ? undefined : (await engine.analyse(after.fen(), { depth: Math.max(10, depth - 2), movetime: 1200 }))[0];
@@ -271,7 +289,12 @@ export async function buildDrill(engine: Engine, human: HumanModel, line: FacedL
       reason.idea = idea.filter((t) => !t.startsWith('Threatens'));
       if (threats.length) reason.warn = `Watch out: it ${threats.map((t) => lower(t).replace('to win the ', 'to win your ')).join(', and ')}.`.replace(/\.\.$/, '.');
     }
-    reason.stops = stopsThreat(fen, uci);
+    const stopped = stopsThreatMarked(fen, uci);
+    reason.stops = stopped?.text;
+    // The same reasons as arrows: their ideas are threats to you; yours are ideas; a parried threat is marked too.
+    const marks: Mark[] = marked.filter((x) => x.arrow).map((x) => ({ arrow: x.arrow!, kind: yours ? 'idea' : 'threat' }));
+    if (stopped?.arrow) marks.push({ arrow: stopped.arrow, kind: 'stopped' });
+    if (marks.length) reason.marks = marks;
     if (reply) reason.plan = planSentence(after.fen(), reply.pv, yours);
     if (o.names) {
       const named = o.names.byPos.get(positionKey(after.fen()));
@@ -291,7 +314,7 @@ export async function buildDrill(engine: Engine, human: HumanModel, line: FacedL
           reason.warn = `Careful: ${pct(tShare!)} of players at your level play ${tSan} here, but Stockfish rates it clearly worse${punish ? `; ${punish} is the answer to it` : ''}.`;
         }
       }
-      if (keptYours) reason.info.push(`Your repertoire move and sound; Stockfish's first choice is ${bestSan}, which also works.`);
+      if (keptYours) reason.info.push(`The line's move, and sound: Stockfish rates it about as well as its first choice, ${bestSan}.`);
       else reason.info.push(lines.length > 1 && winChance(lines[0]) - winChance(lines[1]) >= 5 ? "Stockfish's clear first choice: the alternatives are noticeably worse." : "Stockfish's top choice.");
     } else {
       if (share !== undefined) reason.info.push(`${pct(share)} of players at your level play this.`);
@@ -304,5 +327,37 @@ export async function buildDrill(engine: Engine, human: HumanModel, line: FacedL
     applyUci(g, uci);
     o.onProgress?.(i + 1, total);
   }
-  return { id: `${line.id}|${kind}`, kind, color: line.color, opening: line.opening, faced: line.id, plies };
+  return { id: `${line.id}|${kind}`, kind, color: line.color, opening: line.opening, faced: line.id, plies, after: await plansAfter(engine, human, g, line.color, level) };
+}
+
+/**
+ * Where the line ends: the reply players at your level most often choose, then up to three
+ * of Stockfish's main lines for you from there, each described as a plan.
+ */
+/** Plans whose line is within this many winning-chance points of Stockfish's best are shown. */
+const PLAN_MARGIN = 8;
+export async function plansAfter(engine: Engine, human: HumanModel, g: Chess, color: Color, level: number, o: { depth?: number; max?: number } = {}): Promise<PlansAfter | undefined> {
+  const pos = new Chess(g.fen());
+  if (pos.isGameOver()) return undefined;
+  let reply: PlansAfter['reply'];
+  if (pos.turn() !== color) {
+    const probs = await human.predict(pos.fen(), level);
+    const [u, share] = [...probs].sort((a, b) => b[1] - a[1])[0] ?? [];
+    const m = u ? applyUci(pos, u) : null;
+    if (!m) return undefined;
+    reply = { uci: u!, san: m.san, share };
+    if (pos.isGameOver()) return undefined;
+  }
+  const lines = await engine.analyse(pos.fen(), { depth: o.depth ?? 16, multipv: 4, movetime: 2500 });
+  if (!lines.length) return undefined;
+  const top = winChance(lines[0]);
+  const plans: PlanIdea[] = [];
+  // Only sound lines (close to Stockfish's best), and one plan per idea.
+  for (const l of lines) {
+    if (top - winChance(l) > PLAN_MARGIN) continue;
+    const p = describePlan(pos.fen(), l.pv.slice(0, 6), color);
+    if (p && !plans.some((x) => x.title === p.title)) plans.push(p);
+    if (plans.length >= (o.max ?? 3)) break;
+  }
+  return plans.length ? { reply, fen: pos.fen(), plans } : undefined;
 }

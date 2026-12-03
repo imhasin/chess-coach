@@ -9,7 +9,7 @@ import { Puzzle } from '../Puzzle';
 import { PuzzleTrainer } from '../Trainers';
 import { DrillTrainer } from '../LineTrainer';
 import { canSpeak } from '../voice';
-import { playEngine, bestHuman } from '../engines';
+import { playEngine, bestHuman, bestMoveEngine } from '../engines';
 import { Waiting } from '../Waiting';
 import { NewOpenings } from './NewOpenings';
 import { OpeningMap } from '../OpeningMap';
@@ -162,7 +162,7 @@ export function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: ()
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     (async () => {
-      try { const ls = await facedLines(data.games, group, await bestHuman(), level); if (alive.current) setLines(ls); }
+      try { const ls = await facedLines(data.games, group, await bestHuman(), level, { engine: bestMoveEngine() }); if (alive.current) setLines(ls); }
       catch (e) { if (alive.current) setError(`Could not work out the lines: ${(e as Error).message}`); }
     })();
   }, [group.name, group.color, level]);
@@ -199,14 +199,14 @@ export function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: ()
       <div className="row"><button onClick={onBack}>Back</button></div>
       <h2>{group.name} as {group.color === 'w' ? 'White' : 'Black'}</h2>
       {group.forced
-        ? <p className="lede">A new opening for you. Walk the map from the first move: arrows show where the lines go, thicker branches happen more often. The replies are what players near {level} play (Maia-3), plus any of your games that started this way.</p>
-        : <p className="lede">{group.games} of your games, {group.score}% score. Walk the map from the first move: arrows show where your lines go, thicker branches happen more often. Counted in your games and filled in with what players near {level} play (Maia-3).</p>}
+        ? <p className="lede">A new opening for you. The lines branch on what your opponents near {level} play (Maia-3, plus any of your games that started this way), and your moves are Stockfish's best. Arrows show where the lines go; thicker branches happen more often.</p>
+        : <p className="lede">{group.games} of your games, {group.score}% score. The lines branch on the replies you meet (your games, filled in with what players near {level} play), and after the opening's own moves your moves are Stockfish's best. Thicker branches happen more often.</p>}
       <div className="row">
         <span className="muted">Voice explanations</span>
         {canSpeak() ? <button aria-pressed={!!data.settings.voice} className={data.settings.voice ? 'toggle on' : 'toggle'} onClick={() => update((d) => ({ settings: { ...d.settings, voice: !d.settings.voice } }))}>{data.settings.voice ? 'Voice coach on' : 'Voice coach off'}</button> : <span className="muted">not available in this browser</span>}
       </div>
       {error && <p className="error">{error}</p>}
-      {!lines && !error && <Waiting label="Finding the lines you face…" estimateMs={4000} />}
+      {!lines && !error && <Waiting label="Finding the lines you face, with Stockfish's best moves for you…" estimateMs={15000} />}
       {lines && lines.length > 0 && <CourseCard group={group} lines={lines} onStart={() => setInCourse(true)} />}
       {lines && lines.length > 0 && <h3 className="map-title">Explore the lines yourself</h3>}
       {lines && lines.length > 0 && (
@@ -215,13 +215,13 @@ export function OpeningPage({ group, onBack }: { group: OpeningGroup; onBack: ()
           return building && (building.key === kEngine || building.key === kHuman)
             ? <Waiting label="Preparing the line with explanations…" value={building.d} max={building.t} />
             : <>
-              <button disabled={!!building} onClick={() => start(l, 'engine')} title="Your moves and the main line follow Stockfish's best moves.">Drill with best moves{status(`${l.id}|engine`) === 'due' ? ' (due)' : status(`${l.id}|engine`) ? ' ✓' : ''}</button>
-              <button disabled={!!building} onClick={() => start(l, 'human')} title="Your opponent plays what players at your level actually play, including the moves that leave theory.">Drill against human replies{status(`${l.id}|human`) === 'due' ? ' (due)' : status(`${l.id}|human`) ? ' ✓' : ''}</button>
+              <button disabled={!!building} onClick={() => start(l, 'engine')} title="Your moves are Stockfish's best; your opponent plays what players near your level play most.">Drill the main line{status(`${l.id}|engine`) === 'due' ? ' (due)' : status(`${l.id}|engine`) ? ' ✓' : ''}</button>
+              <button disabled={!!building} onClick={() => start(l, 'human')} title="Your moves are Stockfish's best; your opponent tries another common reply from players near your level.">Drill another reply{status(`${l.id}|human`) === 'due' ? ' (due)' : status(`${l.id}|human`) ? ' ✓' : ''}</button>
             </>;
         }} />
       )}
       {lines && !lines.length && <p className="muted">No lines found for this opening yet.</p>}
-      <p className="muted">Best moves: your moves and the main line follow Stockfish. Human opponents: the other side plays what people at your level really play, and the drill flags each move that leaves the book so you learn how to answer it. Every move comes with its reasons, and the voice coach can read them out.</p>
+      <p className="muted">In every drill your moves are Stockfish's best and your opponent plays like players near {level}: the main line follows their most common replies, the other drill tries another common reply. Moves that leave the best line are flagged so you learn how to punish them. Every move comes with its reasons and arrows, and each line ends with middlegame plans.</p>
     </section>
   );
 }
