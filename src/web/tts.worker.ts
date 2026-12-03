@@ -12,7 +12,14 @@ import { tokenize, toPhonemes } from './tts/phonemes';
 const post = (m: unknown, transfer: Transferable[] = []) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m, transfer);
 
 const REPO = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/'; // gitleaks:allow (public commit id)
-const MODEL = { file: 'onnx/model_quantized.onnx', sha256: 'fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478', bytes: 92361116 }; // gitleaks:allow (public file hash)
+/** The model files: 8-bit for the processor, full or half precision for the graphics card. */
+const MODELS = {
+  q8: { file: 'onnx/model_quantized.onnx', sha256: 'fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478', bytes: 92361116 }, // gitleaks:allow (public file hash)
+  fp16: { file: 'onnx/model_fp16.onnx', sha256: 'ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a', bytes: 163234740 }, // gitleaks:allow (public file hash)
+  fp32: { file: 'onnx/model.onnx', sha256: '8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb', bytes: 325532232 }, // gitleaks:allow (public file hash)
+} as const;
+type ModelName = keyof typeof MODELS;
+type Device = 'webgpu' | 'wasm';
 const VOICE_BYTES = 522240;
 /** The English voices offered, with the SHA-256 of each style file. */
 const VOICES: Record<string, string> = {
@@ -74,15 +81,16 @@ const style = (voice: string) => {
   return s;
 };
 
-async function load(voice: string) {
+async function load(voice: string, name: ModelName, device: Device) {
   ort = await import('onnxruntime-web');
   ort.env.wasm.numThreads = (self as any).crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  const pin = MODELS[name];
   let last = 0;
   const [model] = await Promise.all([
-    verified(MODEL.file, MODEL.sha256, MODEL.bytes, (at) => { if (at - last > 1_000_000 || at === MODEL.bytes) { last = at; post({ type: 'progress', loaded: at, total: MODEL.bytes }); } }),
+    verified(pin.file, pin.sha256, pin.bytes, (at) => { if (at - last > 1_000_000 || at === pin.bytes) { last = at; post({ type: 'progress', loaded: at, total: pin.bytes }); } }),
     style(voice),
   ]);
-  sess = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+  sess = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: [device], graphOptimizationLevel: 'all' });
   // A first tiny run warms the runtime up, so the first real sentence starts quickly.
   await run([0, 156, 43, 102, 0], voice, 1).catch(() => {});
 }
@@ -101,13 +109,17 @@ async function run(ids: number[], voice: string, speed: number): Promise<Float32
   return out.waveform.data as Float32Array;
 }
 
-type Load = { type: 'load'; voice: string };
+type Load = { type: 'load'; voice: string; model?: ModelName; device?: Device };
 type Say = { type: 'say'; id: number; text: string; voice: string; speed: number };
 type Cancel = { type: 'cancel'; before: number };
 function valid(m: unknown): m is Load | Say | Cancel {
   if (!m || typeof m !== 'object') return false;
   const x = m as Record<string, unknown>;
-  if (x.type === 'load') return typeof x.voice === 'string' && Object.hasOwn(VOICES, x.voice);
+  if (x.type === 'load') {
+    return typeof x.voice === 'string' && Object.hasOwn(VOICES, x.voice)
+      && (x.model === undefined || (typeof x.model === 'string' && Object.hasOwn(MODELS, x.model)))
+      && (x.device === undefined || x.device === 'webgpu' || x.device === 'wasm');
+  }
   if (x.type === 'cancel') return Number.isInteger(x.before);
   if (x.type === 'say') {
     return Number.isInteger(x.id) && typeof x.text === 'string' && x.text.length > 0 && x.text.length <= 2000
@@ -141,8 +153,9 @@ self.onmessage = (e: MessageEvent<unknown>) => {
   const m = e.data;
   if (m.type === 'load') {
     if (!session) {
-      session = load(m.voice);
-      session.then(() => { post({ type: 'ready' }); pump(); }, (err) => { session = undefined; queue = []; post({ type: 'failed', message: String(err?.message ?? err) }); });
+      const device = m.device ?? 'wasm';
+      session = load(m.voice, m.model ?? 'q8', device);
+      session.then(() => { post({ type: 'ready', device }); pump(); }, (err) => { session = undefined; queue = []; post({ type: 'failed', message: String(err?.message ?? err) }); });
     } else style(m.voice).catch(() => {});
     return;
   }
