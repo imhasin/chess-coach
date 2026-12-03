@@ -8,6 +8,7 @@ import { Analysis } from './screens/Analysis';
 import { Today, Settings } from './screens/Other';
 import { configureEngines, onEngineStatus, strongInfo, warmUp } from './engines';
 import { configureVoice } from './voice';
+import { setSounds } from './sound';
 import { Waiting } from './Waiting';
 import './style.css';
 
@@ -30,6 +31,7 @@ function App() {
   const [visited, setVisited] = useState(new Set<Tab>(['Home']));
   const { data, saveError } = useStore();
   useEffect(() => { configureEngines({ engine: data.settings.engine, human: data.settings.human }); }, [data.settings.engine, data.settings.human]);
+  useEffect(() => { setSounds(data.settings.sounds !== false); }, [data.settings.sounds]);
   useEffect(() => { configureVoice({ name: data.settings.voiceName, rate: data.settings.voiceRate }); }, [data.settings.voiceName, data.settings.voiceRate]);
   // Start loading engines in the background as soon as the page is up.
   useEffect(() => { warmUp({ strongest: data.settings.preload !== false }); }, []);

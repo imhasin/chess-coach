@@ -24,6 +24,8 @@ export interface Settings {
   voiceName?: string; voiceRate?: number;
   /** show Stockfish's evaluation bar beside boards (never in puzzles) */
   evalBar?: boolean;
+  /** move and feedback sounds */
+  sounds?: boolean;
 }
 
 export interface Data {

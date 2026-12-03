@@ -139,6 +139,7 @@ export function Settings() {
       <label><input type="checkbox" checked={data.settings.preload !== false} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, preload: v } })); }} /> Download the strongest engines in the background when the site opens (computers on normal connections only)</label>
       <EngineNow />
       <label><input type="checkbox" checked={data.settings.evalBar !== false} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, evalBar: v } })); }} /> Show the evaluation bar beside the board (never during puzzles)</label>
+      <label><input type="checkbox" checked={data.settings.sounds !== false} onChange={(e) => { const v = e.target.checked; update((d) => ({ settings: { ...d.settings, sounds: v } })); }} /> Move and feedback sounds</label>
       <VoiceSettings />
       <h3>Comment wording</h3>
       <p>The moves, threats and better moves always come from the engines. AI only rewords them, and a reply that mentions anything not in the analysis is thrown away.</p>

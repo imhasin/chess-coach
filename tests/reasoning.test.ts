@@ -37,3 +37,14 @@ describe('reasoning behind moves', () => {
     expect(d.plies[3].reason?.stops).toMatch(/Nxe5/);
   }, 30000);
 });
+
+import { refutation } from '../src/core/why';
+describe('why a move is wrong', () => {
+  it('names the punishing reply and what it does', () => {
+    // 1.e4 e5 2.Nf3 f6?? 3.Nxe5: captures the pawn on e5.
+    expect(refutation(pos('e4 e5 Nf3 f6'), { move: 'f3e5' }, 'f6')).toBe('After f6, your opponent has Nxe5: it captures the pawn on e5.');
+    expect(refutation(pos('e4 e5 Bc4 Nc6 Qh5 Nf6'), { move: 'h5f7', mate: 1 }, 'Nf6')).toBe('After Nf6, Qxf7# starts a forced checkmate.');
+    expect(refutation(pos('e4 e5 Nf3 Nc6'), { move: 'b1c3' }, 'Nc6')).toMatch(/not the move to learn here: Stockfish's answer would be Nc3/);
+    expect(refutation(pos('e4'), undefined, 'a6')).toBe('a6 is not the move here.');
+  });
+});

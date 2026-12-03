@@ -164,3 +164,18 @@ export function evalPhrase(winForMover: number): string {
   if (winForMover > 15) return 'You are clearly worse.';
   return 'You are losing.';
 }
+
+/**
+ * Why a move is not the one: Stockfish's answer to it and what that answer does.
+ * `reply` is the engine's best line in the position after the wrong move.
+ */
+export function refutation(fenAfterWrong: string, reply: { move: string; mate?: number } | undefined, wrongSan: string): string {
+  if (!reply) return `${wrongSan} is not the move here.`;
+  const g = new Chess(fenAfterWrong);
+  const m = applyUci(g, reply.move);
+  if (!m) return `${wrongSan} is not the move here.`;
+  if (reply.mate !== undefined && reply.mate > 0) return `After ${wrongSan}, ${m.san} starts a forced checkmate.`;
+  const what = explainMove(fenAfterWrong, reply.move).find((t) => /^(Threatens|Captures|Wins|Pins|Gives check|Forks|Attacks)/.test(t));
+  if (what) return `After ${wrongSan}, your opponent has ${m.san}: it ${what.charAt(0).toLowerCase()}${what.slice(1).replace(/\.$/, '')}.`;
+  return `${wrongSan} is playable, but it is not the move to learn here: Stockfish's answer would be ${m.san}.`;
+}
