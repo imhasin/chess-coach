@@ -7,7 +7,8 @@ import { briefLine, playedMove, promptMove, saidMove, type Brief } from '../core
 import { Board } from './Board';
 import { Coach, type CoachStatus } from './Coach';
 import { Reasoning } from './Reasoning';
-import { useShowEval } from './store';
+import { useShowEval, useStore } from './store';
+import { PlayGame } from './screens/Play';
 import { evalEngine } from './engines';
 import { speak, stopSpeaking } from './voice';
 import { play as sound } from './sound';
@@ -57,14 +58,18 @@ const IconRetry = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 
  * wrong moves stay on the board with a cross and the reason they fail, until you retry.
  * The opponent's moves play themselves. You always make your own moves.
  */
-export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, progressLabel }: {
+export function DrillTrainer({ drill, voice, onDone, autoNext, guided, playOnAuto, title, progressLabel }: {
   drill: DrillLine; voice: boolean; onDone: (o: Outcome) => void;
   /** finish by itself after the line is complete (courses) */ autoNext?: boolean;
+  /** after the line and its plans, go straight into playing the game out against the coach (courses, new lines) */ playOnAuto?: boolean;
   /** learning a new line: each of your moves is shown with an arrow and explained before you play it */ guided?: boolean;
   title?: string; progressLabel?: string;
 }) {
   const showEval = useShowEval();
+  const { data } = useStore();
   const [ply, setPly] = useState(0);
+  /** Playing the game out from the end of the line, against the coach at your level. */
+  const [playOn, setPlayOn] = useState(false);
   const [slips, setSlips] = useState(0);
   const [wrong, setWrong] = useState<{ uci: string; san: string; fen: string } | null>(null);
   const [hint, setHint] = useState(0);
@@ -116,13 +121,14 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
     // New lines end with the middlegame plans, read out; a review just says how it went.
     const teach = !!drill.after && (guided || drill.kind === 'human');
     const text = teach ? `${done} ${plansIntro(drill)} ${planSpeech(0)}` : done;
-    setMessage(teach ? `${done} ${plansIntro(drill)}` : done); say(text, true);
+    const then = playOnAuto && drill.after ? ' Then we play the game out from here.' : '';
+    setMessage(teach ? `${done} ${plansIntro(drill)}${then}` : done); say(`${text}${then}`, true);
     if (teach) setPlanIdx(0);
     if (!autoNext) return;
     let gone = false;
     (async () => {
       await Promise.all([speaking.current, new Promise((r) => setTimeout(r, teach ? 8000 : 2200))]);
-      if (!gone && alive.current && !looking.current) onDone(outcome);
+      if (!gone && alive.current && !looking.current) { if (playOnAuto && drill.after) setPlayOn(true); else onDone(outcome); }
     })();
     return () => { gone = true; };
   }, [finished]);
@@ -212,6 +218,14 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
   const arrows = inPlans ? planArrows : [...marks.map((m) => ({ uci: m.arrow, brush: MARK_BRUSH[m.kind] })), ...guide];
   const planLast = inPlans ? (planStep > 0 ? plan.moves[planStep - 1].uci : drill.after?.reply?.uci) : undefined;
   const history = drill.plies.slice(0, ply).map((p, i) => ({ p, i })).reverse();
+  if (playOn) {
+    const startMoves = [...drill.plies.map((p) => p.uci), ...(drill.after?.reply ? [drill.after.reply.uci] : [])];
+    const plans = drill.after?.plans.map((p) => p.title) ?? [];
+    const intro = `Now play the game out from here against a player around ${data.settings.level}. I'll stop you at serious mistakes and tell you when the endgame starts.${plans.length ? ` Plans to try: ${plans.join('; ')}.` : ''}`;
+    return <PlayGame mode="teach" side={drill.color} opponent="human" startMoves={startMoves} intro={intro}
+      exitLabel={autoNext ? 'Continue the course' : 'Back to the line'}
+      onExit={() => { setPlayOn(false); if (autoNext) onDone(outcome); }} />;
+  }
   return (
     <div className="trainer" ref={top}>
       <div className="board-col">
@@ -231,7 +245,10 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
         {last?.reason && !wrong && !finished && <p className="muted small-print">{infoLine(last)}</p>}
         <Progress label={progressLabel ?? 'Your moves'} value={yourDone} max={yourMoves} />
         <div className="big-actions">
-          {finished ? <button className="go" onClick={() => { stopSpeaking(); onDone(outcome); }}>{autoNext ? 'Next' : 'Done'}</button>
+          {finished ? <>
+            <button className="go" onClick={() => { stopSpeaking(); looking.current = true; setPlayOn(true); }}>Play the game out from here</button>
+            <button onClick={() => { stopSpeaking(); onDone(outcome); }}>{autoNext ? 'Skip to the next step' : 'Done'}</button>
+          </>
             : wrong ? <><button className="retry" onClick={retry}><IconRetry />Retry</button><button onClick={showMove}><IconEye />Show move</button></>
               : guided ? null
                 : <><button onClick={giveHint} disabled={!cur?.yours || hint > 0}><IconBulb />Hint</button><button onClick={showMove} disabled={!cur?.yours}><IconEye />Show move</button></>}

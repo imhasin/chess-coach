@@ -14,10 +14,11 @@ import { comment, askAI, aiSource, startDevice, type Comment } from '../coach';
 import { useStore, useShowEval } from '../store';
 import { cardAt, openingSummary } from '../../core/pipeline';
 import { suggestIdeas, parseIdea, judgeIdea, type Idea, type IdeaVerdict, type Arrow } from '../../core/idea';
+import { endgameNote } from '../../core/phaseNote';
 import { speak, stopSpeaking, canSpeak, canListen, listen } from '../voice';
 import { Waiting } from '../Waiting';
 
-type Mode = 'teach' | 'spar' | 'exam';
+export type Mode = 'teach' | 'spar' | 'exam';
 interface Entry { ply: number; a: MoveAssessment; c: Comment; disagreed?: boolean; plan?: string; verdict?: IdeaVerdict }
 const TONE: Record<IdeaVerdict['tone'], string> = { good: 'Your idea works', partly: 'Partly right', flawed: 'The idea has a hole' };
 const toUciArrow = (a: Arrow) => ({ uci: a.from + a.to, brush: a.brush });
@@ -28,13 +29,46 @@ const MODE_HELP: Record<Mode, string> = {
 };
 
 export function Play() {
-  const showEval = useShowEval();
-  const { data, update } = useStore();
+  const { data } = useStore();
   const [mode, setMode] = useState<Mode>('teach');
   const [side, setSide] = useState<Color>('w');
   const [opponent, setOpponent] = useState<'human' | 'engine'>('human');
-  const [started, setStarted] = useState(false);
-  const [moves, setMoves] = useState<string[]>([]);
+  const [started, setStarted] = useState(0);
+  const level = data.settings.level;
+  const weak = useMemo(() => weaknesses(data.reports), [data.reports]);
+  if (started) return <PlayGame key={started} mode={mode} side={side} opponent={opponent} onExit={() => setStarted(0)} />;
+  return (
+    <div className="card narrow">
+      <h2>Play with your coach</h2>
+      {data.games.some((g) => g.source !== 'coach') && (() => {
+        const faced = openingSummary(data.games, side).slice(0, 3);
+        return <p data-testid="coach-profile">Set up from {data.games.filter((g) => g.source !== 'coach').length} of your games ({data.reports.length} analysed). Level {level}.{faced.length ? ` With ${side === 'w' ? 'White' : 'Black'} you most often play: ${faced.map((o) => o.name).join(', ')}.` : ''}</p>;
+      })()}
+      <label>Mode <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}><option value="teach">Teach</option><option value="spar">Spar</option><option value="exam">Exam</option></select></label>
+      <p className="muted">{MODE_HELP[mode]}</p>
+      <label>You play <select value={side} onChange={(e) => setSide(e.target.value as Color)}><option value="w">White</option><option value="b">Black</option></select></label>
+      <label>Opponent <select value={opponent} onChange={(e) => setOpponent(e.target.value as 'human' | 'engine')}><option value="human">Human-like, around {level}</option><option value="engine">Stockfish at full strength</option></select></label>
+      <p className="muted">{weak.length ? 'The human-like opponent leans toward your openings and weak spots. The theme stays hidden until the game ends.' : 'Import and analyse games to have the opponent target your weak spots.'}</p>
+      <button className="primary" onClick={() => setStarted(Date.now())}>Start game</button>
+    </div>
+  );
+}
+
+/**
+ * A game against the coach. It can start from a position reached in a drill
+ * (`startMoves` from move 1): then only the moves after it are coached and reviewed,
+ * and the coach says when the game reaches the endgame.
+ */
+export function PlayGame({ mode, side, opponent, startMoves, intro, onExit, exitLabel = 'New game' }: {
+  mode: Mode; side: Color; opponent: 'human' | 'engine'; startMoves?: string[];
+  /** said and shown when the game starts */ intro?: string;
+  onExit: () => void; exitLabel?: string;
+}) {
+  const showEval = useShowEval();
+  const { data, update } = useStore();
+  const started = true;
+  const startLen = startMoves?.length ?? 0;
+  const [moves, setMoves] = useState<string[]>(startMoves ?? []);
   const [log, setLog] = useState<Entry[]>([]);
   const [held, setHeld] = useState<Entry | null>(null);
   const [reveal, setReveal] = useState<0 | 1 | 2>(0);
@@ -61,13 +95,24 @@ export function Play() {
   const weak = useMemo(() => weaknesses(data.reports), [data.reports]);
   const openingWeights = useMemo(() => botOpeningWeights([buildTree(data.games.filter((g) => g.source !== 'coach'), side)]), [data.games, side]);
 
-  function start() {
+  // A new game each time this mounts.
+  useEffect(() => {
     if (data.settings.useClaude) startDevice().catch(() => {});
     preloadStrongEngine(); human().catch(() => {});
     generation.current++;
     gameId.current = `coach-${Date.now()}`;
-    setMoves([]); setLog([]); setHeld(null); setResigned(false); setSummary(''); setError(''); setBusy(''); setStarted(true);
-  }
+    if (intro && voiceOn) speak(intro);
+    return () => { generation.current++; stopSpeaking(); };
+  }, []);
+
+  // When the game reaches the endgame, say what is left on the board.
+  const [note, setNote] = useState('');
+  useEffect(() => {
+    if (moves.length <= startLen) return;
+    const before = new Chess(); moves.slice(0, -1).forEach((m) => applyUci(before, m));
+    const text = endgameNote(before.fen(), game.fen(), side);
+    if (text) { setNote(text); if (voiceOn) speak(text, { queue: true }); }
+  }, [moves.length]);
 
   // Opponent's turn.
   useEffect(() => {
@@ -170,7 +215,7 @@ export function Play() {
         for (let ply = 0; ply < moves.length; ply++) {
           const fen = replay.fen(), priorSan = replay.history();
           applyUci(replay, moves[ply]);
-          if ((ply % 2 === 0) !== (side === 'w') || entries.some((e) => e.ply === ply)) continue;
+          if (ply < startLen || (ply % 2 === 0) !== (side === 'w') || entries.some((e) => e.ply === ply)) continue;
           const a = await assessMove(playEngine(), await human(), fen, moves[ply], { level, priorSan, depth: 12 });
           entries.push({ ply, a, c: await comment(a, false) });
         }
@@ -198,24 +243,6 @@ export function Play() {
       }
     })();
   }, [over, held, busy]);
-
-  if (!started) {
-    return (
-      <div className="card narrow">
-        <h2>Play with your coach</h2>
-        {data.games.some((g) => g.source !== 'coach') && (() => {
-          const faced = openingSummary(data.games, side).slice(0, 3);
-          return <p data-testid="coach-profile">Set up from {data.games.filter((g) => g.source !== 'coach').length} of your games ({data.reports.length} analysed). Level {level}.{faced.length ? ` With ${side === 'w' ? 'White' : 'Black'} you most often play: ${faced.map((o) => o.name).join(', ')}.` : ''}</p>;
-        })()}
-        <label>Mode <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}><option value="teach">Teach</option><option value="spar">Spar</option><option value="exam">Exam</option></select></label>
-        <p className="muted">{MODE_HELP[mode]}</p>
-        <label>You play <select value={side} onChange={(e) => setSide(e.target.value as Color)}><option value="w">White</option><option value="b">Black</option></select></label>
-        <label>Opponent <select value={opponent} onChange={(e) => setOpponent(e.target.value as 'human' | 'engine')}><option value="human">Human-like, around {level}</option><option value="engine">Stockfish at full strength</option></select></label>
-        <p className="muted">{weak.length ? 'The human-like opponent leans toward your openings and weak spots. The theme stays hidden until the game ends.' : 'Import and analyse games to have the opponent target your weak spots.'}</p>
-        <button className="primary" onClick={start}>Start game</button>
-      </div>
-    );
-  }
 
   const quiet = mode !== 'teach' && !over;
   const latest = log[log.length - 1];
@@ -251,11 +278,13 @@ export function Play() {
       })()}
       <div className="panel">
         <div className="row">
-          <button onClick={() => { generation.current++; firstTries.current = []; setStarted(false); }}>New game</button>
-          {!over && <button onClick={() => setResigned(true)} disabled={!moves.length || !!busy || !!held}>Resign</button>}
+          <button onClick={() => { generation.current++; firstTries.current = []; onExit(); }}>{exitLabel}</button>
+          {!over && <button onClick={() => setResigned(true)} disabled={moves.length <= startLen || !!busy || !!held}>Resign</button>}
           {canSpeak() && <button aria-pressed={voiceOn} className={voiceOn ? 'toggle on' : 'toggle'} onClick={toggleVoice}>{voiceOn ? 'Voice coach on' : 'Voice coach off'}</button>}
         </div>
-        {mode === 'teach' && focus && !over && <p className="muted">Focus theme: {focus.label}</p>}
+        {intro && <p className="play-intro">{intro}</p>}
+        {mode === 'teach' && focus && !over && !intro && <p className="muted">Focus theme: {focus.label}</p>}
+        {note && !over && <div className="entry note" data-testid="phase-note"><div className="tag">Coach</div><p>{note}</p></div>}
         <p role="status" data-testid="status">{error ? '' : busy === 'coach' ? 'Coach is looking…' : busy === 'bot' ? 'Opponent is thinking…' : busy === 'review' ? 'Reviewing your game…' : over ? 'Game over.' : held ? 'Take another look.' : 'Your move.'}</p>
         {!error && busy === 'coach' && <Waiting estimateMs={2500} testId="wait-coach" />}
         {!error && busy === 'bot' && <Waiting estimateMs={1500} testId="wait-bot" />}

@@ -441,3 +441,6 @@ cg-board square.square-bad { background: rgba(200, 69, 60, .45); }
 .move-briefs summary { cursor: pointer; }
 .move-briefs li.yours > details > summary { font-weight: 600; }
 .move-briefs .why { margin: 6px 0 10px 16px; }
+/* Playing a game out from the end of an opening line */
+.play-intro { margin: 4px 0 8px; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--surface); border-radius: var(--radius-sm); }
+.entry.note { border-left: 3px solid var(--accent); }

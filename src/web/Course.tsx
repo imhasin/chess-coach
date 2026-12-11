@@ -175,7 +175,7 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
     <section className="course">{header}
       {error && <p className="error">{error}</p>}
       {!drill && <Waiting label="Preparing the line with explanations…" value={b?.d} max={b?.t} estimateMs={b ? undefined : 8000} />}
-      {drill && <DrillTrainer key={step.key} drill={drill} voice={voice} autoNext guided={step.kind === 'watch'} title={lineName(step.line)} progressLabel={`Line ${course.lines.indexOf(step.line) + 1} of ${course.lines.length}: ${step.kind === 'watch' ? 'learn it' : step.kind === 'engine' ? 'from memory' : 'against human replies'}`} onDone={(o) => complete(step, step.kind === 'watch' ? undefined : o)} />}
+      {drill && <DrillTrainer key={step.key} drill={drill} voice={voice} autoNext guided={step.kind === 'watch'} playOnAuto={step.kind === 'watch'} title={lineName(step.line)} progressLabel={`Line ${course.lines.indexOf(step.line) + 1} of ${course.lines.length}: ${step.kind === 'watch' ? 'learn it' : step.kind === 'engine' ? 'from memory' : 'against human replies'}`} onDone={(o) => complete(step, step.kind === 'watch' ? undefined : o)} />}
     </section>
   );
 }
