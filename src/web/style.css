@@ -345,6 +345,8 @@ label > select { width: 100%; text-overflow: ellipsis; }
 .eval-bar.white-bottom .eval-label.at-bottom, .eval-bar.black-bottom .eval-label.at-top { color: #262b31; }
 .eval-bar.white-bottom .eval-label.at-top, .eval-bar.black-bottom .eval-label.at-bottom { color: #f4f1ea; }
 @media (prefers-reduced-motion: reduce) { .eval-bar .eval-fill { transition: none; } }
+/* With the eval bar beside it (about 38px), the board leaves that much more room for the coach panel. */
+.board-wrap.with-eval .board { width: min(calc(100vh - 112px), calc(100vw - 520px)); }
 @media (max-width: 900px) { .board-wrap.with-eval .board-holder { flex: 1 1 0; min-width: 0; } .board-wrap.with-eval .board { width: 100%; max-height: calc(100vh - 140px); } .board-wrap.with-eval .board-row { max-width: calc(100vh - 110px); } }
 @media (max-width: 720px) { .eval-bar { flex-basis: 16px; width: 16px; } .eval-label { font-size: 7px; letter-spacing: -.04em; } .board-row { gap: 4px; } }
 

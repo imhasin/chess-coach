@@ -110,7 +110,8 @@ export function explainMoveMarked(fenBefore: string, uci: string, prev?: { uci: 
       if (f < 0 || f > 7 || r < 1 || r > 8) continue;
       const sq = `${String.fromCharCode(97 + f)}${r}` as Square;
       if (after.get(sq) || before.attackers(sq, me).some((a) => before.get(a)?.type === 'p')) continue;
-      const could = after.moves({ verbose: true }).find((x) => x.to === sq && ['n', 'b', 'q'].includes(x.piece));
+      // Only squares where that piece would have done something: hit one of your pieces, pin one, or eye f2/f7.
+      const could = after.moves({ verbose: true }).find((x) => x.to === sq && ['n', 'b', 'q'].includes(x.piece) && usefulSquare(fenBefore, x.from + x.to, me));
       if (could) { out.push(`Takes ${sq} away from the ${NAME[could.piece]} on ${could.from}: the pawn would capture it there.`, undefined, 'keepsOut', `takes ${sq} away from the ${NAME[could.piece]}`, sq); break; }
     }
   }
@@ -147,6 +148,18 @@ function linesOpened(before: Chess, after: Chess, me: Color): string[] {
     if (count(after) - count(before) >= 3) out.push(`the ${PIECE_WORD[p.type]} on ${p.square}`);
   }
   return out.slice(0, 2);
+}
+
+/** Whether the opponent's piece moving `uci` (in the position before your move) would hit one of your pieces, pin one, or eye your f2/f7. */
+function usefulSquare(fenBefore: string, uci: string, me: Color): boolean {
+  const g = passTurn(fenBefore);
+  if (!g) return false;
+  const m = applyUci(g, uci);
+  if (!m) return false;
+  const them = m.color as Color;
+  const hits = g.board().flat().some((p) => p && p.color === me && ['n', 'b', 'r', 'q'].includes(p.type) && g.attackers(p.square, them).includes(m.to as Square));
+  const weak = (me === 'w' ? 'f2' : 'f7') as Square;
+  return hits || !!pinOf(g, m.to as Square, them) || g.attackers(weak, them).includes(m.to as Square);
 }
 
 /** If the slider on `sq` pins an enemy piece to a more valuable one behind it, which pieces. */
