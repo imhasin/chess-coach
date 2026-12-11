@@ -3,6 +3,7 @@ import { Chess } from 'chess.js';
 import { applyUci } from '../core/chess';
 import { refutation } from '../core/why';
 import type { DrillLine, DrillPly, Mark } from '../core/train';
+import { describePlan } from '../core/plans';
 import { briefLine, playedMove, promptMove, saidMove, type Brief } from '../core/brief';
 import { Board } from './Board';
 import { Coach, type CoachStatus } from './Coach';
@@ -77,6 +78,8 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, playOnAut
   const [status, setStatus] = useState<CoachStatus>({ kind: 'turn', text: `${sideName(drill.color)} to move` });
   /** One short explanation per move: the main point, and whether it answers their last move. */
   const briefs = useMemo<Brief[]>(() => briefLine(drill.plies), [drill]);
+  // Plans are described again from their stored moves, so drills built earlier get the current wording.
+  const after = useMemo(() => drill.after && { ...drill.after, plans: drill.after.plans.map((p) => describePlan(drill.after!.fen, p.moves.map((m) => m.uci), drill.color) ?? p) }, [drill]);
   const [message, setMessage] = useState(guided
     ? `Play the green arrows; I'll play your opponent. ${drill.plies[0]?.yours ? promptMove(briefs[0]) : 'They start.'}`
     : drill.plies[0]?.yours ? `From memory now: ${sideName(drill.color)}'s first move?` : 'From memory now. They start.');
@@ -119,16 +122,16 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, playOnAut
     setStatus({ kind: 'good', text: 'Line complete' });
     const done = slips ? `Line done, with ${slips} slip${slips > 1 ? 's' : ''}; it comes back sooner for review.` : 'Line done, no slips!';
     // New lines end with the middlegame plans, read out; a review just says how it went.
-    const teach = !!drill.after && (guided || drill.kind === 'human');
+    const teach = !!after && (guided || drill.kind === 'human');
     const text = teach ? `${done} ${plansIntro(drill)} ${planSpeech(0)}` : done;
-    const then = playOnAuto && drill.after ? ' Then we play the game out from here.' : '';
+    const then = playOnAuto && after ? ' Then we play the game out from here.' : '';
     setMessage(teach ? `${done} ${plansIntro(drill)}${then}` : done); say(`${text}${then}`, true);
     if (teach) setPlanIdx(0);
     if (!autoNext) return;
     let gone = false;
     (async () => {
       await Promise.all([speaking.current, new Promise((r) => setTimeout(r, teach ? 8000 : 2200))]);
-      if (!gone && alive.current && !looking.current) { if (playOnAuto && drill.after) setPlayOn(true); else onDone(outcome); }
+      if (!gone && alive.current && !looking.current) { if (playOnAuto && after) setPlayOn(true); else onDone(outcome); }
     })();
     return () => { gone = true; };
   }, [finished]);
@@ -138,8 +141,8 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, playOnAut
   const [planStep, setPlanStep] = useState(0);
   /** Once you look at the plans yourself, the course waits for you to press Next. */
   const looking = useRef(false);
-  const plan = planIdx !== null ? drill.after?.plans[planIdx] : undefined;
-  function planSpeech(i: number) { const p = drill.after?.plans[i]; return p ? `${p.title}: ${p.steps.join(' ')}` : ''; }
+  const plan = planIdx !== null ? after?.plans[planIdx] : undefined;
+  function planSpeech(i: number) { const p = after?.plans[i]; return p ? `${p.title}: ${p.steps.join(' ')}` : ''; }
   function choosePlan(i: number) {
     looking.current = true;
     setPlanIdx(i); setPlanStep(0);
@@ -155,11 +158,11 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, playOnAut
     return () => clearTimeout(t);
   }, [playingPlan, planStep, plan]);
   const planFen = useMemo(() => {
-    if (!drill.after) return undefined;
-    const g = new Chess(drill.after.fen);
+    if (!after) return undefined;
+    const g = new Chess(after.fen);
     for (const m of plan?.moves.slice(0, planStep) ?? []) applyUci(g, m.uci);
     return g.fen();
-  }, [drill.after, plan, planStep]);
+  }, [after, plan, planStep]);
 
   async function attempt(uci: string) {
     if (!cur?.yours || finished || wrong) return;
@@ -216,11 +219,11 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, playOnAut
   const marks = !wrong && !inPlans ? (last?.reason?.marks ?? []) : [];
   const planArrows = inPlans ? plan.moves.slice(planStep).filter((m) => m.yours).map((m) => ({ uci: m.uci, brush: 'green' as const })) : [];
   const arrows = inPlans ? planArrows : [...marks.map((m) => ({ uci: m.arrow, brush: MARK_BRUSH[m.kind] })), ...guide];
-  const planLast = inPlans ? (planStep > 0 ? plan.moves[planStep - 1].uci : drill.after?.reply?.uci) : undefined;
+  const planLast = inPlans ? (planStep > 0 ? plan.moves[planStep - 1].uci : after?.reply?.uci) : undefined;
   const history = drill.plies.slice(0, ply).map((p, i) => ({ p, i })).reverse();
   if (playOn) {
-    const startMoves = [...drill.plies.map((p) => p.uci), ...(drill.after?.reply ? [drill.after.reply.uci] : [])];
-    const plans = drill.after?.plans.map((p) => p.title) ?? [];
+    const startMoves = [...drill.plies.map((p) => p.uci), ...(after?.reply ? [after.reply.uci] : [])];
+    const plans = after?.plans.map((p) => p.title) ?? [];
     const intro = `Now play the game out from here against a player around ${data.settings.level}. I'll stop you at serious mistakes and tell you when the endgame starts.${plans.length ? ` Plans to try: ${plans.join('; ')}.` : ''}`;
     return <PlayGame mode="teach" side={drill.color} opponent="human" startMoves={startMoves} intro={intro}
       exitLabel={autoNext ? 'Continue the course' : 'Back to the line'}
@@ -253,8 +256,8 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, playOnAut
               : guided ? null
                 : <><button onClick={giveHint} disabled={!cur?.yours || hint > 0}><IconBulb />Hint</button><button onClick={showMove} disabled={!cur?.yours}><IconEye />Show move</button></>}
         </div>
-        {finished && drill.after && (
-          <PlansPanel after={drill.after} open={planIdx !== null} chosen={planIdx} step={planStep} playing={playingPlan}
+        {finished && after && (
+          <PlansPanel after={after} open={planIdx !== null} chosen={planIdx} step={planStep} playing={playingPlan}
             onOpen={() => choosePlan(planIdx ?? 0)} onChoose={choosePlan}
             onPlay={() => { looking.current = true; stopSpeaking(); if (plan && planStep >= plan.moves.length) setPlanStep(0); setPlayingPlan(true); }}
             onReset={() => { setPlayingPlan(false); setPlanStep(0); }} />
