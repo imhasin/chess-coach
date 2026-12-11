@@ -215,14 +215,6 @@ export function planSentence(fenAfter: string, pv: string[], yours: boolean): st
   return yours ? `The plan in Stockfish's main line: next ${first}${rest}.` : `Their plan in Stockfish's main line: next ${first}${rest}.`;
 }
 
-/** What the voice coach says for a move: the reasoning, not the numbers. */
-export function spokenReason(p: DrillPly, prefix = ''): string {
-  const r = p.reason;
-  if (!r) return `${prefix}${p.yours ? '' : 'They reply '}${p.san}. ${p.why.join(' ')}`;
-  const parts = [`${prefix}${p.yours ? '' : 'They reply '}${p.san}.`, r.name ? `This is the ${r.name}.` : '', ...r.idea, r.stops ?? '', r.warn ?? '', r.plan ?? ''];
-  return parts.filter(Boolean).join(' ');
-}
-
 /**
  * A full line from move 1, with a reason for every move.
  * Your moves are Stockfish's best (inside the opening's own moves, your line's move

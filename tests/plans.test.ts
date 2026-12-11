@@ -23,7 +23,7 @@ describe('arrows for the reasons', () => {
     expect(r.find((x) => x.text.startsWith('Pins the knight on c6'))?.arrow).toBe('b5c6');
   });
   it('marks the threat a move parried', () => {
-    expect(stopsThreatMarked(pos('e4 e5 Nf3'), 'b8c6')).toEqual({ text: 'It deals with the threat of Nxe5, which would have won the pawn on e5.', arrow: 'f3e5' });
+    expect(stopsThreatMarked(pos('e4 e5 Nf3'), 'b8c6')).toMatchObject({ text: 'It deals with the threat of Nxe5, which would have won the pawn on e5.', arrow: 'f3e5' });
   });
   it('gives no arrow to reasons that are not about another square', () => {
     const r = explainMoveMarked(new Chess().fen(), 'g1f3');
@@ -43,7 +43,7 @@ describe('plans after the opening', () => {
     // The title is only "Attack the king" when the counts back it up.
     const start = kingPressure(new Chess(fen), 'w');
     const last = plan.steps[plan.steps.length - 1];
-    if (plan.title === 'Attack the king') expect(last).toMatch(new RegExp(`from ${start} to \\d+ attacks`));
+    if (plan.title === 'Attack the king') expect(last).toMatch(new RegExp(`from ${start} to \\d+\\.$`));
     else expect(plan.title).not.toBe('Attack the king');
   });
   it('names a pawn break when a pawn move attacks an enemy pawn', () => {

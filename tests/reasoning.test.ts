@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import raw from '../src/data/openings.json';
 import { stopsThreat } from '../src/core/why';
-import { planSentence, spokenReason, buildDrill, type DrillPly, type FacedLine } from '../src/core/train';
+import { planSentence, buildDrill, type FacedLine } from '../src/core/train';
 import { buildIndex, type RawOpening } from '../src/core/openingDb';
 import type { Engine } from '../src/core/types';
 
@@ -22,10 +22,6 @@ describe('reasoning behind moves', () => {
     // White just played... here the mover is Black (e5); the line continues Nf3 Nc6 Bc4 Bc5.
     expect(planSentence(after, uci('e4 e5 Nf3 Nc6 Bc4 Bc5').slice(2), false)).toBe("Their plan in Stockfish's main line: next Nc6 (protects the pawn on e5), then Bc5.");
     expect(planSentence(after, [], true)).toBeUndefined();
-  });
-  it('speaks the reasoning, not the numbers', () => {
-    const p: DrillPly = { uci: 'g1f3', san: 'Nf3', yours: true, accepted: [], bestSan: 'Nf3', loss: 0, why: [], reason: { idea: ['Develops the knight.'], plan: 'The plan: next d4.', warn: 'Careful: Bc4 is worse.', info: ['55% of players play this.', 'The position is about equal.'], name: 'Italian Game' } };
-    expect(spokenReason(p, 'Good. ')).toBe('Good. Nf3. This is the Italian Game. Develops the knight. Careful: Bc4 is worse. The plan: next d4.');
   });
   it('names the opening and groups reasons in a built drill', async () => {
     const engine: Engine = { analyse: async (fen, o) => { const ms = new Chess(fen).moves({ verbose: true }); const pick = o?.searchMoves?.length ? ms.filter((m) => o.searchMoves!.includes(m.from + m.to)) : ms; return pick.slice(0, o?.multipv ?? 1).map((m, i) => { const g = new Chess(fen); g.move(m); const next = g.moves({ verbose: true })[0]; return { move: m.from + m.to, cp: 30 - i * 80, pv: [m.from + m.to, ...(next ? [next.from + next.to] : [])], depth: 10 }; }); } };

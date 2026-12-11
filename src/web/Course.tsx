@@ -146,7 +146,7 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
   const drill = drills[k];
   const b = building[k];
   if (stage === 'intro') {
-    const intro = `${n ? "Welcome back. Let's carry on with the" : "Let's learn the"} ${group.name}. These are the ${course.lines.length} main lines your opponents near ${level} choose, and in each one you'll learn Stockfish's best moves. ${n ? `Next: ${stepName(step, course)}.` : "We'll start with the first one."}`;
+    const intro = `${n ? 'Welcome back to the' : "Let's learn the"} ${group.name}: the ${course.lines.length} lines your opponents near ${level} choose most, with Stockfish's moves for you. ${n ? `Next: ${stepName(step, course)}.` : 'Line 1 first.'}`;
     return (
       <section className="course">{header}
         <AutoStep text={intro} voice={voice} seconds={n ? 3 : 6} go="Start" color={group.color} onGo={() => setStage('run')}>
@@ -180,16 +180,16 @@ export function CourseRunner({ group, lines, onExit }: { group: OpeningGroup; li
   );
 }
 
-/** The bridge between steps: "Line 1 done. Okay, let's go to line 2: the ..." */
+/** The short bridge between steps: "Nicely done, no slips. On to line 2: the ..." */
 function bridgeText(prev: CourseStep, next: CourseStep | undefined, c: Course, name: (l: FacedLine) => string, outcome?: string): string {
   const i = c.lines.indexOf(prev.line) + 1;
-  const praise = outcome === 'good' ? 'Nicely done, no slips.' : outcome === 'hard' ? 'Done, with a slip or two.' : outcome === 'again' ? "Done. That one needs more practice, so it will come back soon." : '';
+  const praise = outcome === 'good' ? 'Nicely done, no slips.' : outcome === 'hard' ? 'Done, with a slip or two.' : outcome === 'again' ? 'That one needs practice; it comes back soon.' : '';
   if (!next) return `${praise} That completes the course. All ${c.lines.length} lines will come back for review when they are due.`.trim();
   const j = c.lines.indexOf(next.line) + 1;
-  if (prev.kind === 'watch') return `Good. Now play line ${i} again from memory: no arrows this time. I'll play your opponent.`;
-  if (next.kind === 'watch') return `${praise} Line ${i} done. Okay, let's go to line ${j}: the ${name(next.line)}.`.trim();
-  if (next.kind === 'human' && prev.kind !== 'human') return `${praise} You have learned all ${c.lines.length} lines. Now let's test them against human replies, starting with line ${j}, the ${name(next.line)}.`.trim();
-  return `${praise} Next, line ${j}, the ${name(next.line)}, against human replies.`.trim();
+  if (prev.kind === 'watch') return `Now line ${i} again, from memory: no arrows.`;
+  if (next.kind === 'watch') return `${praise} On to line ${j}: the ${name(next.line)}.`.trim();
+  if (next.kind === 'human' && prev.kind !== 'human') return `${praise} All ${c.lines.length} lines learned. Now a test: other replies players at your level choose, starting with line ${j}.`.trim();
+  return `${praise} Next: line ${j}, other replies.`.trim();
 }
 
 /** Shows a message, reads it out, and continues by itself after a countdown (with a pause button). */

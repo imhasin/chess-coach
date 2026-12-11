@@ -434,3 +434,8 @@ cg-board square.square-bad { background: rgba(200, 69, 60, .45); }
 .plan-steps + .small-print { margin-left: 0; }
 .small-print .played { opacity: .55; }
 .plans-open { justify-self: start; }
+/* Moves so far: one short line each, full detail on demand */
+.move-briefs { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; }
+.move-briefs summary { cursor: pointer; }
+.move-briefs li.yours > details > summary { font-weight: 600; }
+.move-briefs .why { margin: 6px 0 10px 16px; }

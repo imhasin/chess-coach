@@ -18,7 +18,6 @@ export interface PlanIdea {
   arrows: string[];
 }
 
-const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1).replace(/\.$/, '');
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
 
 /** The enemy king's square and the squares around it. */
@@ -103,9 +102,9 @@ export function describePlan(fen: string, pv: string[], me: Color): PlanIdea | u
       else if (t) firstThreat = `Hit the ${t[1]} with ${m.san}`;
     }
     if (reasons.some((r) => r.text.startsWith('Develops'))) developed++;
-    const purpose = reasons.find((r) => !/^(Gives check|It is checkmate)/.test(r.text))?.text
-      ?? (hit ? `Attacks the pawn on ${hit}.` : undefined);
-    steps.push(purpose ? `${m.san}: ${lower(purpose)}.` : `${m.san}.`);
+    const purpose = reasons.find((r) => r.short && r.tag !== 'check' && r.tag !== 'mate')?.short
+      ?? (hit ? `attacks the pawn on ${hit}` : undefined);
+    steps.push(purpose ? `${m.san}: ${purpose}.` : `${m.san}.`);
     if (g.isGameOver()) break;
   }
   if (!yours) return undefined;
@@ -114,7 +113,7 @@ export function describePlan(fen: string, pv: string[], me: Color): PlanIdea | u
   let title: string;
   if (endPressure - startPressure >= 2) {
     title = 'Attack the king';
-    steps.push(`Your pieces go from ${startPressure} to ${endPressure} attacks on the squares around the enemy king.`);
+    steps.push(`Your attacks on the squares around their king go from ${startPressure} to ${endPressure}.`);
   } else if (breakAt) {
     title = `Pawn break with ${breakAt.san}`;
     steps.push(`${breakAt.san} ${/x/.test(breakAt.san) ? 'captures' : 'attacks'} the pawn on ${breakAt.pawn}.`);

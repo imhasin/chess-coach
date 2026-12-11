@@ -3,6 +3,7 @@ import { Chess } from 'chess.js';
 import { applyUci } from '../core/chess';
 import { refutation } from '../core/why';
 import type { DrillLine, DrillPly, Mark } from '../core/train';
+import { briefLine, playedMove, promptMove, saidMove, type Brief } from '../core/brief';
 import { Board } from './Board';
 import { Coach, type CoachStatus } from './Coach';
 import { Reasoning } from './Reasoning';
@@ -16,23 +17,25 @@ import { useScrollIntoView, type Outcome } from './Trainers';
 const MARK_BRUSH: Record<Mark['kind'], 'red' | 'blue' | 'yellow'> = { threat: 'red', idea: 'blue', stopped: 'yellow' };
 const pctText = (p: number) => `${Math.max(1, Math.round(p * 100))}%`;
 
-/** The plans after a line, in words: the likely reply, then each plan's title. */
+/** The plans after a line, in a few words: the likely reply, then how many plans. */
 export function plansIntro(d: DrillLine): string {
   const a = d.after;
   if (!a) return '';
-  const reply = a.reply ? `Players at your level most often answer with ${a.reply.san}${a.reply.share ? `, about ${pctText(a.reply.share)} of the time` : ''}. ` : '';
-  return `${reply}From there, here ${a.plans.length > 1 ? `are ${a.plans.length} plans` : 'is a plan'} from Stockfish's main lines.`;
+  const n = a.plans.length;
+  return `${a.reply ? `They usually answer ${a.reply.san}. ` : ''}${n > 1 ? `${['', 'One', 'Two', 'Three', 'Four'][n] ?? n} plans` : 'A plan'} from there.`;
+}
+
+/** The small print under the coach's words: the opening's name when it changes, how common the move is, and the evaluation. */
+function infoLine(p: DrillPly): string {
+  const r = p.reason;
+  if (!r) return '';
+  const evalText = r.info[r.info.length - 1] ?? '';
+  const common = !p.yours && p.share !== undefined ? `${pctText(p.share)} of players at your level play ${p.san}. ` : '';
+  return `${r.name ? `${r.name}. ` : ''}${common}${evalText}`;
 }
 
 const PRAISE = ['Keep it up!', 'Nice.', 'Exactly.', 'Well played.', 'That is the move.'];
 const sideName = (c: 'w' | 'b') => (c === 'w' ? 'White' : 'Black');
-
-/** The reasoning for a move as one paragraph, without the numbers. */
-export function reasonText(p: DrillPly): string {
-  const r = p.reason;
-  if (!r) return p.why.filter((t) => !/players at your level|Stockfish's (top|clear)|position is|You are/.test(t)).join(' ');
-  return [r.name ? `This is the ${r.name}.` : '', ...r.idea, r.stops ?? '', r.warn ?? '', r.plan ?? ''].filter(Boolean).join(' ');
-}
 
 function fenAt(drill: DrillLine, n: number) { const g = new Chess(); for (const p of drill.plies.slice(0, n)) applyUci(g, p.uci); return g.fen(); }
 
@@ -67,11 +70,11 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
   const [hint, setHint] = useState(0);
   const [badge, setBadge] = useState<{ square: string; kind: 'good' | 'bad' }>();
   const [status, setStatus] = useState<CoachStatus>({ kind: 'turn', text: `${sideName(drill.color)} to move` });
-  /** In guided mode: what to say when it is your turn to play `p`. */
-  const showYours = (p: DrillPly) => `Your move: play ${p.san}, the arrow shows it. ${reasonText(p)}`;
+  /** One short explanation per move: the main point, and whether it answers their last move. */
+  const briefs = useMemo<Brief[]>(() => briefLine(drill.plies), [drill]);
   const [message, setMessage] = useState(guided
-    ? `Let's learn the ${title ?? drill.opening}. I'll show you each of your moves and why; you play them on the board, and I play your opponent. ${drill.plies[0]?.yours ? showYours(drill.plies[0]) : 'Your opponent starts.'}`
-    : drill.plies[0]?.yours ? `Let's play the ${title ?? drill.opening}. Find ${sideName(drill.color)}'s first move.` : `Let's play the ${title ?? drill.opening}. Your opponent starts.`);
+    ? `Play the green arrows; I'll play your opponent. ${drill.plies[0]?.yours ? promptMove(briefs[0]) : 'They start.'}`
+    : drill.plies[0]?.yours ? `From memory now: ${sideName(drill.color)}'s first move?` : 'From memory now. They start.');
   const speaking = useRef<Promise<void>>(Promise.resolve());
   const alive = useRef(true);
   const top = useScrollIntoView();
@@ -97,7 +100,7 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
       setPly((p) => p + 1);
       setStatus({ kind: 'turn', text: `${sideName(drill.color)} to move` });
       const next = drill.plies[ply + 1];
-      const text = `They reply ${cur.san}. ${reasonText(cur)}${next ? (guided && next.yours ? ` ${showYours(next)}` : ' What is your move?') : ''}`;
+      const text = `${saidMove(briefs[ply])}${next ? (guided && next.yours ? ` ${promptMove(briefs[ply + 1])}` : ' Your move.') : ''}`;
       setMessage(text);
       say(text, true);
     }, ply === 0 ? 900 : 1100);
@@ -109,10 +112,10 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
     if (!finished) return;
     sound('done');
     setStatus({ kind: 'good', text: 'Line complete' });
-    const done = slips ? `Well done. You finished the line with ${slips} slip${slips > 1 ? 's' : ''}; it will come back sooner for review.` : 'Perfect, no slips. You know this line.';
+    const done = slips ? `Line done, with ${slips} slip${slips > 1 ? 's' : ''}; it comes back sooner for review.` : 'Line done, no slips!';
     // New lines end with the middlegame plans, read out; a review just says how it went.
     const teach = !!drill.after && (guided || drill.kind === 'human');
-    const text = teach ? `${done} ${plansIntro(drill)} First: ${planSpeech(0)}` : done;
+    const text = teach ? `${done} ${plansIntro(drill)} ${planSpeech(0)}` : done;
     setMessage(teach ? `${done} ${plansIntro(drill)}` : done); say(text, true);
     if (teach) setPlanIdx(0);
     if (!autoNext) return;
@@ -130,7 +133,7 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
   /** Once you look at the plans yourself, the course waits for you to press Next. */
   const looking = useRef(false);
   const plan = planIdx !== null ? drill.after?.plans[planIdx] : undefined;
-  function planSpeech(i: number) { const p = drill.after?.plans[i]; return p ? `${p.title}. ${p.steps.join(' ')}` : ''; }
+  function planSpeech(i: number) { const p = drill.after?.plans[i]; return p ? `${p.title}: ${p.steps.join(' ')}` : ''; }
   function choosePlan(i: number) {
     looking.current = true;
     setPlanIdx(i); setPlanStep(0);
@@ -163,7 +166,7 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
       setPly(ply + 1);
       setStatus({ kind: 'good', text: `${m.san} is correct` });
       const praise = PRAISE[(ply / 2) % PRAISE.length | 0];
-      const text = alt ? `${m.san} works too: Stockfish rates it about as well. The line continues with ${cur.san}. ${reasonText(cur)}` : guided ? praise : `${praise} ${reasonText(cur)}`;
+      const text = alt ? `${m.san} works too. The line goes ${cur.san}: ${briefs[ply].what}.` : guided ? praise : `${praise} ${playedMove(briefs[ply])}`;
       setMessage(text); say(text);
       return;
     }
@@ -183,13 +186,13 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
   }
   function retry() {
     setWrong(null); setBadge(undefined); setStatus({ kind: 'turn', text: `${sideName(drill.color)} to move` });
-    setMessage(guided && cur ? showYours(cur) : 'Your move. Look at what your pieces need.');
+    setMessage(guided && cur ? promptMove(briefs[ply]) : 'Your move. What does your position need?');
   }
   function showMove() {
     if (wrong) retry();
     setHint(2);
     setStatus({ kind: 'info', text: `The move is ${cur!.san}` });
-    const text = `Play ${cur!.san}. ${reasonText(cur!)}`;
+    const text = `Play ${cur!.san}: ${briefs[ply].what}.`;
     setMessage(text); say(text);
   }
   function giveHint() {
@@ -197,8 +200,7 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
     const pieceSq = cur.uci.slice(0, 2);
     const piece = new Chess(fen).get(pieceSq as never);
     setHint(1);
-    const idea = cur.reason?.idea[0] ?? '';
-    setMessage(`Hint: move the ${piece ? ({ p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' } as const)[piece.type] : 'piece'} on ${pieceSq}.${idea ? ` The idea: ${idea.charAt(0).toLowerCase()}${idea.slice(1)}` : ''}`);
+    setMessage(`Hint: move the ${piece ? ({ p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' } as const)[piece.type] : 'piece'} on ${pieceSq}. The idea: it ${briefs[ply].what}.`);
   }
 
   const inPlans = finished && plan && planFen;
@@ -226,7 +228,7 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
       <div className="coach-panel">
         <div className="panel-head"><h2 title={title ?? drill.opening}>{title ?? drill.opening}</h2><span className="muted">{guided ? 'Learning' : drill.kind === 'engine' ? 'Best moves' : 'Human replies'}</span></div>
         <Coach status={status} message={message} color={drill.color} />
-        {last?.reason && !wrong && <p className="muted small-print">{last.reason.info.join(' ')}</p>}
+        {last?.reason && !wrong && !finished && <p className="muted small-print">{infoLine(last)}</p>}
         <Progress label={progressLabel ?? 'Your moves'} value={yourDone} max={yourMoves} />
         <div className="big-actions">
           {finished ? <button className="go" onClick={() => { stopSpeaking(); onDone(outcome); }}>{autoNext ? 'Next' : 'Done'}</button>
@@ -241,8 +243,14 @@ export function DrillTrainer({ drill, voice, onDone, autoNext, guided, title, pr
             onReset={() => { setPlayingPlan(false); setPlanStep(0); }} />
         )}
         {history.length > 0 && (
-          <details className="more-why"><summary>Every move explained so far</summary>
-            {history.map(({ p, i }) => <Reasoning key={i} ply={p} title={`${i % 2 ? `${(i + 1) / 2}...` : `${i / 2 + 1}.`} ${p.san}${p.yours ? ' (you)' : ''}`} />)}
+          <details className="more-why"><summary>Moves so far, in short (open one for the full detail)</summary>
+            <ol className="move-briefs">
+              {history.map(({ p, i }) => (
+                <li key={i} className={p.yours ? 'yours' : ''}>
+                  <details><summary>{i % 2 ? `${(i + 1) / 2}...` : `${i / 2 + 1}.`} {saidMove(briefs[i])}</summary><Reasoning ply={p} /></details>
+                </li>
+              ))}
+            </ol>
           </details>
         )}
       </div>
