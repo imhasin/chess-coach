@@ -16,13 +16,13 @@
   "author": "",
   "license": "AGPL-3.0-or-later",
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vite": "^8.4.0",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
   "dependencies": {
@@ -35,7 +35,7 @@
     "phonemizer": "1.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "stockfish": "^19.0.1",
+    "stockfish": "^19.0.2",
     "ts-fsrs": "^6.0.1"
   },
   "type": "module",
